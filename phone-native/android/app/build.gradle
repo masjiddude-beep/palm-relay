@@ -1,0 +1,6 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.palmrelay.mobile'
+    compileSdk 35
+    defaultConfig { applicationId 'com.palmrelay.mobile'; minSdk 26; targetSdk 32; versionCode 20001; versionName '2.0-alpha' }
+}
