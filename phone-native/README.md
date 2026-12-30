@@ -32,3 +32,23 @@ cd backend
 python3 -m unittest -v
 ```
 11 backend tests passed in the development environment including real loopback HTTP requests, authorization separation, expiry, cancellation, one-time claim, offline, and session replacement. Android SDK/Gradle were not available locally. CI builds/lints if workflow permission is granted. Before release: verify install, pairing, foreground notification, lock/screen-off, connectivity loss, phone-side decline, expiry, app launch, share chooser, and ChatGPT connector end-to-end on a physical S10e. No backend hosting, tunnel, production signing or real device test has been completed.
+
+## Supabase-hosted alternative (alpha 2)
+
+Unlike the private MCP tunnel, this alternative uses the user's already connected Supabase tool for the AI side, so no separate ChatGPT custom MCP setup is needed. It requires a dedicated active Supabase project; do not deploy in an unrelated project without permission.
+
+Deploy `supabase/schema.sql` as an administrative migration; the tables are private, RLS enabled, and inaccessible to anonymous/authenticated clients. Deploy `supabase/index.ts` as Edge Function `palm-relay` with JWT gateway verification disabled **only** because the handler implements its own random-token authentication and database fingerprint validation. It uses a service-role credential only on the server, never in the APK. Set the client endpoint to `https://PROJECT.supabase.co/functions/v1/palm-relay`. An optional build parameter `-PpalmRelayEndpoint=...` pre-fills the endpoint.
+
+On the phone press Create pairing code. The phone generates/stores a private 256-bit device secret and copies only its SHA-256 fingerprint. Paste the fingerprint into the authenticated chat. The operator calls `select palm_private.pair('<fingerprint>');` on the dedicated project. After the phone presses Start session, use these private SQL functions:
+- `select palm_private.online();`
+- `select palm_private.request('open_url','https://example.org');` (returns task id)
+- `select palm_private.status('<id>');`
+- `select palm_private.cancel('<id>');`
+
+Requests are never executed until explicit phone approval. The owner's authenticated Supabase connector has broad project permissions; isolate the relay into its own project. The task table stores at most 100 recent tasks; cleanup is opportunistic when the device or operator uses the relay, so avoid sensitive text and do not promise immediate deletion when idle.
+
+### Installed-app updates
+
+`update_app` accepts a JSON string containing `url` (HTTPS), `sha256` (lowercase hex), and `package` (already installed app's package name). The user must approve on the phone and tap Download and verify. Palm Relay limits downloads to 200 MiB, verifies the exact SHA-256, package name, signing certificates against the installed app and strictly increasing version. It rejects signing-key rotations in this alpha; only matching existing signer sets are accepted. After verification, the owner may open Android's installer and confirm the install. The user must enable Android's per-app unknown-source installation permission first; no silent installation, no root, and no credential is sent to the APK host. `launched` refers to opening the review screen, not successful installation. Minimum SDK increased to 28 to match the signature-verification APIs, still compatible with Android 12 API 31.
+
+Local edge handler tests: `node --test supabase/test_edge.mjs` (Node 24). Five tests passed with mocked SQL HTTP, not a live Supabase project. The backend now has 12 local tests. Device-side update flow still requires real-device and APK build verification.

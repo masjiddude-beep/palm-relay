@@ -41,6 +41,10 @@ class TestRelay(unittest.TestCase):
         for action,value in [("shell","ls"),("open_url","http://example.org"),("open_url","https://good.org@evil.org"),("open_url","https://good.org\\evil"),("open_app","android.settings"),("open_url","https://x.org/\n"),("open_url","intent://x")]:
             if action=="open_app":continue # package name, not a raw intent
             with self.subTest(action=action,value=value),self.assertRaises(ValueError): self.r.request(action,value)
+    def test_update_manifest(self):
+        with self.assertRaises(ValueError):self.r.request("update_app",'{"url":"https://x.org/app.apk"}')
+        manifest=json.dumps({"url":"https://example.org/app.apk","sha256":"a"*64,"package":"com.example.app"})
+        self.assertEqual(self.r.request("update_app",manifest)["action"],"update_app")
     def test_claim_timeout(self):
         key=self.make();self.phone("claim",id=key);self.t=21
         with self.assertRaises(ValueError):self.phone("result",id=key,state="launched")

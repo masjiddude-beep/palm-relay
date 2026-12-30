@@ -2,7 +2,7 @@
 import hmac, json, os, secrets, threading, time, urllib.parse, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-ACTIONS = {"open_url", "open_app", "share_text"}
+ACTIONS = {"open_url", "open_app", "share_text", "update_app"}
 MAX_BODY = 8192
 class Relay:
     def __init__(self, clock=time.monotonic):
@@ -50,6 +50,13 @@ class Relay:
             u = urllib.parse.urlsplit(value)
             if u.scheme != "https" or not u.hostname or u.username or u.password or not value.isascii() or "\\" in value or any(c.isspace() for c in value):
                 raise ValueError("Only explicit HTTPS links without credentials are supported")
+        if action == "update_app":
+            try:
+                a=json.loads(value)
+                if set(a)!={"url","sha256","package"} or not re.fullmatch(r"[0-9a-f]{64}",a["sha256"]) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+",a["package"]): raise ValueError()
+                u=urllib.parse.urlsplit(a["url"])
+                if u.scheme!="https" or not u.hostname or u.username or u.password or not a["url"].isascii() or "\\" in a["url"] or any(c.isspace() for c in a["url"]): raise ValueError()
+            except (ValueError,TypeError,KeyError): raise ValueError("Expected update JSON with HTTPS url, sha256 and package")
         if action == "open_app" and not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+",value):
             raise ValueError("Expected an Android package name")
         if any(t["state"] in ("pending","claimed") for t in self.tasks.values()):
@@ -82,7 +89,7 @@ class Relay:
 
 TOOLS=[
  {"name":"phone_status","description":"Check if the phone is connected and awaiting requests.","inputSchema":{"type":"object","properties":{},"additionalProperties":False},"annotations":{"readOnlyHint":True}},
- {"name":"phone_request","description":"Propose one Android action. The owner must review and approve it on the unlocked phone. Never claim it has executed until status reports launched. open_url opens HTTPS; open_app accepts a package; share_text opens a system chooser.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":sorted(ACTIONS)},"value":{"type":"string","maxLength":1000}},"required":["action","value"],"additionalProperties":False},"annotations":{"readOnlyHint":False,"destructiveHint":False,"openWorldHint":True}},
+ {"name":"phone_request","description":"Propose one Android action. The owner must review and approve it on the unlocked phone. Never claim it has executed until status reports launched. open_url opens HTTPS; open_app accepts a package; share_text opens a system chooser; update_app opens an update review for JSON {url,sha256,package}, with installed package signature and hash verification before Android’s install prompt.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":sorted(ACTIONS)},"value":{"type":"string","maxLength":1000}},"required":["action","value"],"additionalProperties":False},"annotations":{"readOnlyHint":False,"destructiveHint":False,"openWorldHint":True}},
  {"name":"phone_task_status","description":"Read the state of a previously requested task. Launched means Android accepted the intent, not that downstream work completed.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":False},"annotations":{"readOnlyHint":True}},
  {"name":"phone_cancel","description":"Cancel a pending request, before approval.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":False},"annotations":{"readOnlyHint":False,"destructiveHint":False}}]
 def mcp(relay,req):
