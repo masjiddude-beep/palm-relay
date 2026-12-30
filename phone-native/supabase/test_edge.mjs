@@ -17,3 +17,14 @@ test('hash private device token before privileged RPC',async()=>{
  assert.equal(body.p_hash,expected);assert.equal(body.p_session,null);assert.ok(!JSON.stringify(body).includes(token));
 });
 test('reject oversized bodies',async()=>assert.equal((await handler(make('begin',{x:'a'.repeat(9000)}))).status,413));
+test('screen result uses separate authenticated RPC',async()=>{
+ const id="12345678-1234-1234-1234-123456789abc";
+ const res=await handler(make('screen_result',{session:id,id,image:'/9j/2Q=='}));
+ assert.equal(res.status,200);
+ const last=calls.at(-1);assert.ok(last.url.endsWith('/rpc/palm_screen_result'));assert.equal(JSON.parse(last.opts.body).p_image,'/9j/2Q==');
+});
+test('screen result rejects malformed image and excessive body',async()=>{
+ const id="12345678-1234-1234-1234-123456789abc";
+ assert.equal((await handler(make('screen_result',{session:id,id,image:'not base64!'}))).status,400);
+ assert.equal((await handler(make('screen_result',{session:id,id,image:'A'.repeat(150000)}))).status,413);
+});

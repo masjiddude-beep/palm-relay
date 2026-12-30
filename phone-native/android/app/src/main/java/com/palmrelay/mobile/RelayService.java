@@ -93,9 +93,14 @@ public class RelayService extends Service {
         if(!running)return;
         worker.execute(()->{try{call("/phone/result",credentials().put("id",id).put("state",launched?"launched":"failed"));}catch(Exception ignored){}});
     }
+    void screenResult(String id,String jpeg) {
+        if(!running)return;
+        worker.execute(()->{try{call("/phone/screen_result",credentials().put("id",id).put("image",jpeg));}catch(Exception ignored){}});
+    }
     void halt() {
         if(!running){stopSelf();return;}
         running=false; task=null; current=null;
+        if(AppControlService.instance!=null)AppControlService.instance.disarm();
         try {worker.execute(()->{try{if(session!=null)call("/phone/stop",credentials());}catch(Exception ignored){}});}catch(Exception ignored){}
         stopForeground(true); stopSelf();
     }

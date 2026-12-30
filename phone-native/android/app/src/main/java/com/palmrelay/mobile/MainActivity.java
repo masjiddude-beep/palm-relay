@@ -13,7 +13,7 @@ import java.net.URI;
 public class MainActivity extends Activity {
     EditText endpoint, token;
     TextView status, request;
-    Button start,approve,decline,stop,forget,pair;
+    Button start,approve,decline,stop,forget,pair,selectApp,disableControl;
     Pairing pairing;
     JSONObject shown;
     boolean resumed,busy;
@@ -24,7 +24,11 @@ public class MainActivity extends Activity {
         start.setEnabled(s==null); stop.setEnabled(s!=null); forget.setEnabled(s==null); pair.setEnabled(s==null);
         endpoint.setEnabled(s==null);token.setEnabled(s==null);
         shown=s==null?null:s.task;
-        request.setText(shown==null?"No task pending":shown.optString("action")+"\n\n"+shown.optString("value"));
+        boolean controls=shown!=null && AppControlService.isControl(shown.optString("action"));
+        if(controls) shown=null;
+        selectApp.setEnabled(s!=null && AppControlService.instance!=null);
+        disableControl.setEnabled(AppControlService.instance!=null);
+        request.setText(controls?"App-control request: choose the requested app and approve from its overlay.":shown==null?"No task pending":shown.optString("action")+"\n\n"+shown.optString("value"));
         approve.setEnabled(shown!=null&&!busy);decline.setEnabled(shown!=null&&!busy);
         handler.postDelayed(this,500);
     }};
@@ -40,6 +44,10 @@ public class MainActivity extends Activity {
         token=new EditText(this);token.setHint("Device token (blank uses saved pairing)");token.setSingleLine();token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setSaveEnabled(false);root.addView(token);
         pair=button(root,"Create pairing code");pair.setOnClickListener(v->createPairing());
         start=button(root,"Start session");stop=button(root,"Disconnect");forget=button(root,"Forget pairing");forget.setOnClickListener(v->{pairing.clear();endpoint.setText("");token.setText("");});text(root,"Review requested action",20);request=text(root,"No task pending",18);
+        Button settings=button(root,"Enable Android app control");
+        settings.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Optional accessibility permission").setMessage("Enable Palm Relay in Android Accessibility. You must then choose one app and approve each action inside it. Screenshots require a second preview confirmation. Never select an app with private or financial information.").setPositiveButton("Open Android settings",(d,w)->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))).setNegativeButton("Cancel",null).show());
+        selectApp=button(root,"Choose app for control");selectApp.setOnClickListener(v->selectTarget());
+        disableControl=button(root,"Stop app control");disableControl.setOnClickListener(v->{if(AppControlService.instance!=null)AppControlService.instance.disarm();});
         approve=button(root,"Approve and launch");decline=button(root,"Decline");
         start.setOnClickListener(v->{
             try{
@@ -55,6 +63,23 @@ public class MainActivity extends Activity {
         });
         stop.setOnClickListener(v->{RelayService s=RelayService.current;if(s!=null)s.halt();});
         approve.setOnClickListener(v->decide(true));decline.setOnClickListener(v->decide(false));
+    }
+    void selectTarget(){
+        AppControlService ac=AppControlService.instance;
+        if(ac==null||RelayService.current==null)return;
+        java.util.List<android.content.pm.ResolveInfo> apps=getPackageManager().queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0);
+        java.util.ArrayList<String> names=new java.util.ArrayList<>(),packages=new java.util.ArrayList<>();
+        for(android.content.pm.ResolveInfo ri:apps){
+            String pkg=ri.activityInfo.packageName;
+            if(!AppControlService.allowedPackage(pkg)||packages.contains(pkg))continue;
+            names.add(ri.loadLabel(getPackageManager()).toString()+" ("+pkg+")");packages.add(pkg);
+        }
+        new AlertDialog.Builder(this).setTitle("Select one app (5 minutes maximum)").setItems(names.toArray(new String[0]),(d,n)->{
+            String pkg=packages.get(n);
+            new AlertDialog.Builder(this).setTitle("Allow control of "+names.get(n)+"?").setMessage("Each proposed action requires your approval. Only this app is eligible. Stop at any time from the overlay or Palm Relay notification.").setPositiveButton("Start",(dialog,w)->{
+                if(ac.arm(pkg)){Intent launch=getPackageManager().getLaunchIntentForPackage(pkg);if(launch!=null)startActivity(launch);}
+            }).setNegativeButton("Cancel",null).show();
+        }).setNegativeButton("Cancel",null).show();
     }
     void createPairing(){
         try {

@@ -1,0 +1,3 @@
+<resources>
+  <string name="accessibility_explanation">Palm Relay can inspect a user-selected app, capture a screenshot for your review, or perform a gesture after you approve each request. Control stops on disconnect, lock, or session expiry. No passwords or system settings are accessed.</string>
+</resources>
