@@ -2,5 +2,5 @@ plugins { id 'com.android.application' }
 android {
     namespace 'com.palmrelay.mobile'
     compileSdk 35
-    defaultConfig { applicationId 'com.palmrelay.mobile'; minSdk 28; targetSdk 32; versionCode 20002; versionName '2.0-alpha2'; resValue 'string', 'default_relay', (project.findProperty('palmRelayEndpoint') ?: '') }
+    defaultConfig { applicationId 'com.palmrelay.mobile'; minSdk 28; targetSdk 32; versionCode 20003; versionName '2.0-alpha3'; resValue 'string', 'default_relay', (project.findProperty('palmRelayEndpoint') ?: 'https://vvdwroqnbooerydaffet.supabase.co/functions/v1/palm-relay') }
 }
