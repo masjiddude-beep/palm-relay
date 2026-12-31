@@ -46,6 +46,8 @@ jobs:
           java -cp /tmp/palm-grant-test com.palmrelay.mobile.SessionGrantTest
           javac -d /tmp/palm-grant-test phone-native/android/app/src/main/java/com/palmrelay/mobile/GesturePathPolicy.java phone-native/android/tests/GesturePathPolicyTest.java
           java -cp /tmp/palm-grant-test com.palmrelay.mobile.GesturePathPolicyTest
+          javac -d /tmp/palm-grant-test phone-native/android/app/src/main/java/com/palmrelay/mobile/ReleaseUpdatePolicy.java phone-native/android/tests/ReleaseUpdatePolicyTest.java
+          java -cp /tmp/palm-grant-test com.palmrelay.mobile.ReleaseUpdatePolicyTest
       - name: Compile and lint Android app
         run: gradle --no-daemon -p phone-native/android assembleDebug lintDebug
       - name: Report lint findings

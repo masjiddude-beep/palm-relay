@@ -22,6 +22,8 @@ public class MainActivity extends Activity {
     Button primary, copyAgain, approve, decline, selectApp, disableControl, settings;
     LinearLayout requestCard, controlCard, requestActions;
     Pairing pairing;
+    LinearLayout updateCard; TextView updateLabel;
+    SelfUpdate availableUpdate; boolean checkingUpdate; long lastUpdateCheck;
     JSONObject shown;
     boolean resumed,busy,hasCode,starting,connectedBefore;
     final Handler handler=new Handler(Looper.getMainLooper());
@@ -92,6 +94,10 @@ public class MainActivity extends Activity {
         selectApp=button(controlCard,"Enable screen access",false);selectApp.setOnClickListener(v->enableControl());
         disableControl=button(controlCard,"Stop app control",false);((LinearLayout.LayoutParams)disableControl.getLayoutParams()).topMargin=dp(10);
         disableControl.setOnClickListener(v->{if(AppControlService.instance!=null)AppControlService.instance.disarm();});show(controlCard,false);
+        updateCard=card(root);((LinearLayout.LayoutParams)updateCard.getLayoutParams()).topMargin=dp(10);
+        updateLabel=label(updateCard,"Update available",18,INK,true);gap(updateCard,10);
+        Button selfUpdate=button(updateCard,"Update Palm Relay",true);selfUpdate.setOnClickListener(v->openSelfUpdate());
+        show(updateCard,false);
         gap(root,18);label(root,"You approve AI access. Locking your phone or tapping Stop ends screen control.",13,MUTED,false);
         updateUi();
         if(hasCode&&RelayService.current==null&&getSharedPreferences("availability",MODE_PRIVATE).getBoolean("enabled",false))
@@ -126,18 +132,18 @@ public class MainActivity extends Activity {
             String code=hex.toString();
             // Only the public fingerprint is exposed, never the encrypted device secret.
             hasCode=true;updateUi();
-            new AlertDialog.Builder(this).setTitle("One-time pairing").setMessage("Copy this code into your Palm Relay ChatGPT conversation. Once the AI confirms pairing, come back and tap Connect.\n\n"+code)
+            new AlertDialog.Builder(this).setTitle("One-time pairing").setMessage("Copy this code into your Palm Relay ChatGPT conversation. If replacing an existing install, ask to preserve your AI connectors. Then come back and tap Connect.\n\n"+code)
                 .setPositiveButton("Copy code",(d,w)->{getSystemService(android.content.ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Palm Relay pairing fingerprint",code));toast("Code copied. Paste it into ChatGPT.");})
                 .setNegativeButton("Close",null).show();
         }catch(Exception e){toast("Could not create a pairing code. Reset pairing in Settings and try again.");}
     }
     private void openSettings(){
         RelayService s=RelayService.current;
-        if(s!=null||starting){new AlertDialog.Builder(this).setTitle("Settings").setMessage("Disconnect before changing your pairing. App permissions are managed in Android settings.").setPositiveButton("OK",null).show();return;}
-        new AlertDialog.Builder(this).setTitle("Settings").setItems(new String[]{"Copy pairing code","Reset pairing","Android permissions"},(d,n)->{
+        if(s!=null||starting){new AlertDialog.Builder(this).setTitle("Settings").setItems(new String[]{"Check for update","Android permissions"},(d,n)->{if(n==0)checkForUpdate(true);else enableControl();}).setNegativeButton("Close",null).show();return;}
+        new AlertDialog.Builder(this).setTitle("Settings").setItems(new String[]{"Copy pairing code","Reset pairing","Android permissions","Check for update"},(d,n)->{
             if(n==0)createPairing();
             else if(n==1)new AlertDialog.Builder(this).setTitle("Reset pairing?").setMessage("This removes the phone’s saved key. You will need to pair again.").setPositiveButton("Reset",(a,w)->{pairing.clear();getSharedPreferences("availability",MODE_PRIVATE).edit().putBoolean("enabled",false).apply();hasCode=false;connectedBefore=false;RelayService.lastMessage="";getPreferences(MODE_PRIVATE).edit().remove("connected_before").apply();updateUi();}).setNegativeButton("Cancel",null).show();
-            else enableControl();
+            else if(n==2)enableControl();else checkForUpdate(true);
         }).setNegativeButton("Close",null).show();
     }
     private void enableControl(){
@@ -246,6 +252,31 @@ public class MainActivity extends Activity {
             s.result(selected.optString("id"),launched);
         });
     }
-    protected void onResume(){super.onResume();resumed=true;handler.post(refresh);}
+    private void checkForUpdate(boolean manual){
+        long now=SystemClock.elapsedRealtime();
+        if(checkingUpdate||(!manual&&lastUpdateCheck!=0&&now-lastUpdateCheck<21600000L))return;
+        checkingUpdate=true;
+        new Thread(()->{
+            SelfUpdate update=null;boolean failed=false;
+            try{update=SelfUpdate.check(getApplicationContext());}catch(Exception e){failed=true;}
+            final SelfUpdate found=update;final boolean error=failed;
+            handler.post(()->{
+                if(isFinishing()||isDestroyed())return;
+                checkingUpdate=false;
+                if(error){if(manual)toast("Could not check for updates. Try again later.");return;}
+                lastUpdateCheck=SystemClock.elapsedRealtime();
+                availableUpdate=found;show(updateCard,found!=null);
+                if(found!=null){setText(updateLabel,"Update available · "+found.versionName);if(manual)openSelfUpdate();}
+                else if(manual)toast("Palm Relay is up to date.");
+            });
+        },"palm-update-check").start();
+    }
+    private void openSelfUpdate(){
+        SelfUpdate update=availableUpdate;if(update==null)return;
+        try{startActivity(new Intent(this,UpdateActivity.class).putExtra("update",update.payload())
+            .putExtra("self_update",true).putExtra("version_code",update.versionCode)
+            .putExtra("version_name",update.versionName));}catch(Exception e){toast("Update unavailable.");}
+    }
+    protected void onResume(){super.onResume();resumed=true;handler.post(refresh);checkForUpdate(false);}
     protected void onPause(){resumed=false;handler.removeCallbacks(refresh);super.onPause();}
 }

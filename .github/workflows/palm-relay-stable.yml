@@ -1,0 +1,117 @@
+name: Palm Relay Stable Release
+on:
+  push:
+    branches: [phone-native-stable]
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: palm-relay-stable
+  cancel-in-progress: false
+
+jobs:
+  unsigned:
+    if: github.ref == 'refs/heads/phone-native-stable'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '12266719'
+          packages: 'platform-tools'
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Run relay and policy tests
+        run: |
+          (cd phone-native/backend && python3 -m unittest -v)
+          mkdir -p /tmp/palm-tests
+          javac -d /tmp/palm-tests phone-native/android/app/src/main/java/com/palmrelay/mobile/{SessionGrant,TapPolicy,GesturePathPolicy,ReleaseUpdatePolicy}.java phone-native/android/tests/{SessionGrantTest,GesturePathPolicyTest,ReleaseUpdatePolicyTest}.java
+          for test in SessionGrantTest GesturePathPolicyTest ReleaseUpdatePolicyTest; do java -cp /tmp/palm-tests com.palmrelay.mobile.$test; done
+      - name: Compile unsigned release and lint
+        run: gradle --no-daemon -p phone-native/android assembleRelease lintRelease
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: palm-relay-unsigned
+          path: phone-native/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+
+  sign-and-publish:
+    if: github.ref == 'refs/heads/phone-native-stable'
+    needs: unsigned
+    runs-on: ubuntu-latest
+    environment: palm-relay-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: palm-relay-unsigned
+          path: unsigned
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '12266719'
+          packages: 'platform-tools'
+      - run: sdkmanager 'build-tools;35.0.0'
+      - name: Sign with the pinned release identity
+        env:
+          PALM_KEYSTORE_B64: ${{ secrets.PALM_ANDROID_KEYSTORE_B64 }}
+          PALM_KEYSTORE_PASSWORD: ${{ secrets.PALM_ANDROID_KEYSTORE_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.PALM_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$PALM_KEYSTORE_B64"
+          test -n "$PALM_KEYSTORE_PASSWORD"
+          [[ "$EXPECTED_CERT" =~ ^[0-9a-f]{64}$ ]]
+          key="$(mktemp "$RUNNER_TEMP/palm-release-XXXXXX.p12")"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$PALM_KEYSTORE_B64" | base64 -d > "$key"
+          tools="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/35.0.0"
+          mkdir -p signed
+          "$tools/zipalign" -f 4 unsigned/app-release-unsigned.apk signed/aligned.apk
+          "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias palm-relay-release \
+            --ks-pass env:PALM_KEYSTORE_PASSWORD --key-pass env:PALM_KEYSTORE_PASSWORD \
+            --out signed/PalmRelay.apk signed/aligned.apk
+          rm -f signed/aligned.apk
+          "$tools/apksigner" verify --verbose --print-certs signed/PalmRelay.apk > "$RUNNER_TEMP/palm-cert.txt"
+          actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/palm-cert.txt" | tr A-F a-f)"
+          test "$actual" = "$EXPECTED_CERT"
+          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' "$RUNNER_TEMP/palm-cert.txt")" -eq 1
+          "$tools/aapt" dump badging signed/PalmRelay.apk > "$RUNNER_TEMP/palm-package.txt"
+      - name: Generate fixed-channel update manifest
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,re
+          line=(pathlib.Path(os.environ['RUNNER_TEMP'])/'palm-package.txt').read_text().splitlines()[0]
+          m=re.match(r"package: name='com.palmrelay.mobile' versionCode='([0-9]+)' versionName='([0-9]+\.[0-9]+\.[0-9]+)'",line)
+          assert m, "Unexpected package or release version"
+          code=int(m[1]); version=m[2]; assert 20010<=code<=2147483647
+          apk=pathlib.Path('signed/PalmRelay.apk')
+          manifest={'package':'com.palmrelay.mobile','versionCode':code,'versionName':version,
+                    'url':f'https://github.com/masjiddude-beep/palm-relay/releases/download/mobile-v{version}/PalmRelay.apk',
+                    'sha256':hashlib.sha256(apk.read_bytes()).hexdigest()}
+          pathlib.Path('signed/PalmRelay-update.json').write_text(json.dumps(manifest,indent=2)+'\n')
+          PY
+      - name: Publish immutable user-approved release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import json; print(json.load(open("signed/PalmRelay-update.json"))["versionName"])')"
+          tag="mobile-v$version"
+          # A tag is immutable. Never replace an already published APK.
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; increment versionCode and versionName."; exit 1
+          fi
+          gh release create "$tag" signed/PalmRelay.apk signed/PalmRelay-update.json \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Palm Relay $version" \
+            --notes "Signed Android update. Existing installations with this release certificate retain their pairing and AI connectors." --latest

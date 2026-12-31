@@ -141,3 +141,39 @@ Older Android versions retain their conservative bounds guard. Run
 version is 2.0-alpha9 (20009); a debug signing-key mismatch may require a
 user-confirmed reinstall and re-pairing. A physical Chrome test remains
 necessary to confirm the reported device-specific failure is resolved.
+
+## Stable releases and connector continuity
+
+User-facing APKs must come only from the **Palm Relay Stable Release** workflow
+on the `phone-native-stable` branch. Debug CI APKs are testing artifacts with
+ephemeral signatures and are not upgrades. The stable workflow builds unsigned
+code, signs with the encrypted `palm-relay-release` environment secrets
+`PALM_ANDROID_KEYSTORE_B64` and `PALM_ANDROID_KEYSTORE_PASSWORD`, and refuses
+to publish unless the signer matches the pinned `PALM_ANDROID_CERT_SHA256`
+environment variable. Restrict that environment to the stable branch; never
+commit, print, cache, or upload the signing key or password. Retain a secure
+owner-controlled recovery backup independently of GitHub if possible.
+
+For each release, increment both Android versionCode and versionName, test on
+the alpha branch, and promote the exact reviewed commit to the stable branch.
+The workflow publishes `PalmRelay.apk` and `PalmRelay-update.json` on an
+immutable `mobile-v<version>` GitHub release. The installed app checks this
+fixed HTTPS release channel, downloads a newer APK only when the owner taps
+Update, verifies its package, version, digest and installed signing certificate,
+then opens Android's normal confirmation. No silent installation is intended.
+The Android Keystore, pairing, application ID and data remain intact on
+same-signer in-place updates.
+
+For the single transition from a debug-signed alpha to the permanent signer,
+Android may require removing the old alpha. After the owner installs the stable
+APK and supplies its new public pairing fingerprint, use
+`select palm_private.migrate_pairing('<new-fingerprint>');` **only with
+explicit owner authorization to replace the existing device**. This invokes the
+normal cancellation and session invalidation path, then preserves existing
+active, unrevoked AI connector registrations with unchanged credential hashes,
+scopes and expirations. Do not use it for an unexplained pairing change or
+suspected compromise; ordinary pair() still invalidates old connectors.
+The owner can explicitly call `palm_private.plugin_extend(id,90)` before an
+active key expires to keep the same API key; revoked, expired or old-device
+registrations cannot be revived. Neither operation is available to MCP plugins.
+See `supabase/test_pairing_migration.sql` for isolated rollback regression tests.
