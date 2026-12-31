@@ -2,91 +2,119 @@ package com.palmrelay.mobile;
 
 import android.app.*;
 import android.content.*;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.*;
-import android.text.InputType;
 import android.view.*;
 import android.widget.*;
 import org.json.*;
 import java.net.URI;
 
+/** Simple owner-facing dashboard. The cloud endpoint and device secret are never editable here. */
 public class MainActivity extends Activity {
-    EditText endpoint, token;
-    TextView status, request;
-    Button start,approve,decline,stop,forget,pair,selectApp,disableControl;
+    private static final int BG=0xfff3f5f9, WHITE=0xffffffff, INK=0xff142337, MUTED=0xff526276,
+        BLUE=0xff2155d6, PALE=0xffe8eefc, BORDER=0xffdce3ed, GREEN=0xff166847;
+    TextView status, heading, detail, requestTitle, request, controlDetail;
+    Button primary, copyAgain, approve, decline, selectApp, disableControl, settings;
+    LinearLayout requestCard, controlCard, requestActions;
     Pairing pairing;
     JSONObject shown;
-    boolean resumed,busy;
+    boolean resumed,busy,hasCode,starting,connectedBefore;
     final Handler handler=new Handler(Looper.getMainLooper());
-    final Runnable refresh=new Runnable(){public void run(){
-        RelayService s=RelayService.current;
-        status.setText(s==null?"Disconnected":s.state);
-        start.setEnabled(s==null); stop.setEnabled(s!=null); forget.setEnabled(s==null); pair.setEnabled(s==null);
-        endpoint.setEnabled(s==null);token.setEnabled(s==null);
-        shown=s==null?null:s.task;
-        boolean controls=shown!=null && AppControlService.isControl(shown.optString("action"));
-        if(controls) shown=null;
-        selectApp.setEnabled(s!=null && AppControlService.instance!=null);
-        disableControl.setEnabled(AppControlService.instance!=null);
-        request.setText(controls?"App-control request: choose the requested app and approve from its overlay.":shown==null?"No task pending":shown.optString("action")+"\n\n"+shown.optString("value"));
-        approve.setEnabled(shown!=null&&!busy);decline.setEnabled(shown!=null&&!busy);
-        handler.postDelayed(this,500);
-    }};
-    private TextView text(LinearLayout root,String t,int size){TextView v=new TextView(this);v.setText(t);v.setTextSize(size);root.addView(v);return v;}
-    private Button button(LinearLayout root,String label){Button b=new Button(this);b.setText(label);root.addView(b);return b;}
-    public void onCreate(Bundle b){
-        super.onCreate(b);pairing=new Pairing(this);
-        ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
-        int p=(int)(24*getResources().getDisplayMetrics().density);root.setPadding(p,p,p,p);scroll.addView(root);setContentView(scroll);
-        text(root,"Palm Relay",30);status=text(root,"Disconnected",18);
-        text(root,"Pair to your private relay server. Sessions end after 30 minutes or when the screen turns off.",14);
-        endpoint=new EditText(this);endpoint.setSingleLine();endpoint.setHint("https://your-relay.example");endpoint.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);endpoint.setText(pairing.endpoint().isEmpty()?getString(R.string.default_relay):pairing.endpoint());root.addView(endpoint);
-        token=new EditText(this);token.setHint("Device token (blank uses saved pairing)");token.setSingleLine();token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setSaveEnabled(false);root.addView(token);
-        pair=button(root,"Create pairing code");pair.setOnClickListener(v->createPairing());
-        start=button(root,"Start session");stop=button(root,"Disconnect");forget=button(root,"Forget pairing");forget.setOnClickListener(v->{pairing.clear();endpoint.setText("");token.setText("");});text(root,"Review requested action",20);request=text(root,"No task pending",18);
-        Button settings=button(root,"Enable Android app control");
-        settings.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Optional accessibility permission").setMessage("Enable Palm Relay in Android Accessibility. You must then choose one app and approve each action inside it. Screenshots require a second preview confirmation. Never select an app with private or financial information.").setPositiveButton("Open Android settings",(d,w)->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))).setNegativeButton("Cancel",null).show());
-        selectApp=button(root,"Choose app for control");selectApp.setOnClickListener(v->selectTarget());
-        disableControl=button(root,"Stop app control");disableControl.setOnClickListener(v->{if(AppControlService.instance!=null)AppControlService.instance.disarm();});
-        approve=button(root,"Approve and launch");decline=button(root,"Decline");
-        start.setOnClickListener(v->{
-            try{
-                String e=endpoint.getText().toString().trim().replaceAll("/+$",""),t=token.getText().toString().trim();
-                URI u=new URI(e);
-                if(t.isEmpty())t=pairing.read(e);
-                if(!"https".equals(u.getScheme())||u.getHost()==null||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null||!(u.getPath().isEmpty()||u.getPath().equals("/functions/v1/palm-relay"))||!t.matches("[A-Za-z0-9_-]{43,}"))throw new Exception();
-                pairing.save(e,t);
-                start.setEnabled(false);
-                startForegroundService(new Intent(this,RelayService.class).putExtra("endpoint",e).putExtra("token",t));
-                token.setText("");
-            }catch(Exception ex){toast("Enter the HTTPS relay origin and private token.");}
+    private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    private GradientDrawable shape(int color,int radius,int stroke){
+        GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));if(stroke!=0)d.setStroke(dp(1),stroke);return d;
+    }
+    private void gap(LinearLayout root,int h){View v=new View(this);root.addView(v,new LinearLayout.LayoutParams(1,dp(h)));}
+    private LinearLayout vertical(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
+    private LinearLayout card(LinearLayout root){
+        LinearLayout l=vertical();l.setPadding(dp(20),dp(20),dp(20),dp(20));l.setBackground(shape(WHITE,22,BORDER));
+        root.addView(l,new LinearLayout.LayoutParams(-1,-2));return l;
+    }
+    private TextView label(LinearLayout root,String value,int size,int color,boolean bold){
+        TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);
+        t.setLineSpacing(dp(2),1.02f);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        root.addView(t,new LinearLayout.LayoutParams(-1,-2));return t;
+    }
+    private Button makeButton(String value,boolean solid){
+        Button b=new Button(this);b.setText(value);b.setTextSize(16);b.setAllCaps(false);
+        b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setTextColor(solid?WHITE:BLUE);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(solid?0x33ffffff:0x222155d6),shape(solid?BLUE:PALE,13,0),null));
+        b.setPadding(dp(14),dp(10),dp(14),dp(10));b.setMinHeight(dp(52));b.setMinimumHeight(dp(52));
+        b.setStateListAnimator(null);b.setFilterTouchesWhenObscured(true);return b;
+    }
+    private Button button(LinearLayout root,String value,boolean solid){
+        Button b=makeButton(value,solid);root.addView(b,new LinearLayout.LayoutParams(-1,-2));return b;
+    }
+    private void show(View v,boolean yes){v.setVisibility(yes?View.VISIBLE:View.GONE);}
+    private void setText(TextView view,String newText){if(!newText.contentEquals(view.getText()))view.setText(newText);}
+    private String cloud(){return getString(R.string.default_relay);}
+    private boolean savedKey(){
+        try{return pairing.read(cloud()).matches("[A-Za-z0-9_-]{43}");}catch(Exception e){return false;}
+    }
+    @Override public void onCreate(Bundle b){
+        super.onCreate(b);pairing=new Pairing(this);hasCode=savedKey();
+        connectedBefore=getPreferences(MODE_PRIVATE).getBoolean("connected_before",false)&&hasCode;
+        getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
+        LinearLayout root=vertical();root.setPadding(dp(20),dp(20),dp(20),dp(24));scroll.addView(root);setContentView(scroll);
+        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);root.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        TextView brand=new TextView(this);brand.setText("Palm Relay");brand.setTextSize(27);brand.setTextColor(INK);brand.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
+        settings=makeButton("Settings",false);header.addView(settings,new LinearLayout.LayoutParams(-2,-2));
+        settings.setOnClickListener(v->openSettings());
+        gap(root,24);
+
+        LinearLayout main=card(root);
+        status=new TextView(this);status.setTextSize(13);status.setTypeface(Typeface.DEFAULT,Typeface.BOLD);status.setPadding(dp(12),dp(7),dp(12),dp(7));
+        main.addView(status,new LinearLayout.LayoutParams(-2,-2));
+        gap(main,16);heading=label(main,"Connect your phone",25,INK,true);
+        gap(main,8);detail=label(main,"Pair once to let your AI request actions.",15,MUTED,false);
+        gap(main,20);primary=button(main,"Pair phone",true);primary.setOnClickListener(v->mainAction());
+        copyAgain=button(main,"Copy pairing code again",false);((LinearLayout.LayoutParams)copyAgain.getLayoutParams()).topMargin=dp(10);copyAgain.setOnClickListener(v->createPairing());show(copyAgain,false);
+
+        gap(root,14);
+        requestCard=card(root);requestTitle=label(requestCard,"Request to review",20,INK,true);gap(requestCard,8);
+        request=label(requestCard,"",15,INK,false);request.setTextIsSelectable(true);
+        gap(requestCard,14);requestActions=new LinearLayout(this);requestCard.addView(requestActions);
+        decline=makeButton("Decline",false);approve=makeButton("Approve",true);
+        LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1);left.rightMargin=dp(8);
+        requestActions.addView(decline,left);requestActions.addView(approve,new LinearLayout.LayoutParams(0,-2,1));
+        approve.setOnClickListener(v->decide(true));decline.setOnClickListener(v->decide(false));show(requestCard,false);
+
+        controlCard=card(root);((LinearLayout.LayoutParams)controlCard.getLayoutParams()).topMargin=dp(10);label(controlCard,"App control",20,INK,true);gap(controlCard,6);
+        controlDetail=label(controlCard,"",15,MUTED,false);gap(controlCard,12);
+        selectApp=button(controlCard,"Choose an app",false);selectApp.setOnClickListener(v->{
+            if(AppControlService.instance==null)enableControl();else selectTarget();
         });
-        stop.setOnClickListener(v->{RelayService s=RelayService.current;if(s!=null)s.halt();});
-        approve.setOnClickListener(v->decide(true));decline.setOnClickListener(v->decide(false));
+        disableControl=button(controlCard,"Stop app control",false);((LinearLayout.LayoutParams)disableControl.getLayoutParams()).topMargin=dp(10);
+        disableControl.setOnClickListener(v->{if(AppControlService.instance!=null)AppControlService.instance.disarm();});show(controlCard,false);
+        gap(root,18);label(root,"You’re always in control. Every request needs your approval. Connections end after 30 minutes or when your screen turns off.",13,MUTED,false);
+        updateUi();
     }
-    void selectTarget(){
-        AppControlService ac=AppControlService.instance;
-        if(ac==null||RelayService.current==null)return;
-        java.util.List<android.content.pm.ResolveInfo> apps=getPackageManager().queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0);
-        java.util.ArrayList<String> names=new java.util.ArrayList<>(),packages=new java.util.ArrayList<>();
-        for(android.content.pm.ResolveInfo ri:apps){
-            String pkg=ri.activityInfo.packageName;
-            if(!AppControlService.allowedPackage(pkg)||packages.contains(pkg))continue;
-            names.add(ri.loadLabel(getPackageManager()).toString()+" ("+pkg+")");packages.add(pkg);
-        }
-        new AlertDialog.Builder(this).setTitle("Select one app (5 minutes maximum)").setItems(names.toArray(new String[0]),(d,n)->{
-            String pkg=packages.get(n);
-            new AlertDialog.Builder(this).setTitle("Allow control of "+names.get(n)+"?").setMessage("Each proposed action requires your approval. Only this app is eligible. Stop at any time from the overlay or Palm Relay notification.").setPositiveButton("Start",(dialog,w)->{
-                if(ac.arm(pkg)){Intent launch=getPackageManager().getLaunchIntentForPackage(pkg);if(launch!=null)startActivity(launch);}
-            }).setNegativeButton("Cancel",null).show();
-        }).setNegativeButton("Cancel",null).show();
+    private void mainAction(){
+        RelayService s=RelayService.current;
+        if(starting)return;
+        if(s!=null){s.halt();updateUi();return;}
+        if(!hasCode){createPairing();return;}
+        try{
+            String e=cloud(),t=pairing.read(e);
+            if(!t.matches("[A-Za-z0-9_-]{43}"))throw new Exception();
+            starting=true;updateUi();
+            startForegroundService(new Intent(this,RelayService.class).putExtra("endpoint",e).putExtra("token",t));
+            handler.postDelayed(()->{starting=false;updateUi();},4000);
+        }catch(Exception e){starting=false;toast("Could not connect. Copy your pairing code or reset pairing in Settings.");updateUi();}
     }
-    void createPairing(){
-        try {
-            String e=endpoint.getText().toString().trim().replaceAll("/+$","");
-            URI u=new URI(e);
+    private void createPairing(){
+        if(RelayService.current!=null||starting)return;
+        try{
+            String e=cloud();URI u=new URI(e);
             if(!"https".equals(u.getScheme())||u.getHost()==null||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null||!u.getPath().equals("/functions/v1/palm-relay"))throw new Exception();
-            // Never copy or display the actual private token.
             String t=pairing.read(e);
             if(t.isEmpty()){
                 byte[] random=new byte[32];new java.security.SecureRandom().nextBytes(random);
@@ -95,11 +123,96 @@ public class MainActivity extends Activity {
             }
             byte[] hash=java.security.MessageDigest.getInstance("SHA-256").digest(t.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             StringBuilder hex=new StringBuilder();for(byte x:hash)hex.append(String.format(java.util.Locale.US,"%02x",x&255));
-            final String code=hex.toString();
-            new AlertDialog.Builder(this).setTitle("Pair this phone").setMessage("Copy this public fingerprint into your Palm Relay chat. The private device key never leaves the phone except over HTTPS to the paired server. Then tap Start session.\n\n"+code)
-                .setPositiveButton("Copy pairing code",(d,w)->{getSystemService(android.content.ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Palm Relay pairing fingerprint",code));toast("Pairing code copied");})
+            String code=hex.toString();
+            // Only the public fingerprint is exposed, never the encrypted device secret.
+            hasCode=true;updateUi();
+            new AlertDialog.Builder(this).setTitle("One-time pairing").setMessage("Copy this code into your Palm Relay ChatGPT conversation. Once the AI confirms pairing, come back and tap Connect.\n\n"+code)
+                .setPositiveButton("Copy code",(d,w)->{getSystemService(android.content.ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Palm Relay pairing fingerprint",code));toast("Code copied. Paste it into ChatGPT.");})
                 .setNegativeButton("Close",null).show();
-        } catch(Exception e){toast("Enter the Palm Relay cloud endpoint first, or forget the old pairing.");}
+        }catch(Exception e){toast("Could not create a pairing code. Reset pairing in Settings and try again.");}
+    }
+    private void openSettings(){
+        RelayService s=RelayService.current;
+        if(s!=null||starting){new AlertDialog.Builder(this).setTitle("Settings").setMessage("Disconnect before changing your pairing. App permissions are managed in Android settings.").setPositiveButton("OK",null).show();return;}
+        new AlertDialog.Builder(this).setTitle("Settings").setItems(new String[]{"Copy pairing code","Reset pairing","Android permissions"},(d,n)->{
+            if(n==0)createPairing();
+            else if(n==1)new AlertDialog.Builder(this).setTitle("Reset pairing?").setMessage("This removes the phone’s saved key. You will need to pair again.").setPositiveButton("Reset",(a,w)->{pairing.clear();hasCode=false;connectedBefore=false;RelayService.lastMessage="";getPreferences(MODE_PRIVATE).edit().remove("connected_before").apply();updateUi();}).setNegativeButton("Cancel",null).show();
+            else enableControl();
+        }).setNegativeButton("Close",null).show();
+    }
+    private void enableControl(){
+        new AlertDialog.Builder(this).setTitle("Allow app control").setMessage("Android requires your permission to let Palm Relay inspect your chosen app or perform approved taps. You'll still approve every action and screenshot. You can turn this off at any time.")
+          .setPositiveButton("Open Android settings",(d,w)->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))).setNegativeButton("Not now",null).show();
+    }
+    private String friendlyAction(String a){
+        switch(a){
+            case "open_url":return "Open website";
+            case "open_app":return "Open app";
+            case "share_text":return "Share text";
+            case "update_app":return "Update app";
+            case "screen":return "Share screenshot";
+            case "tap":return "Tap";
+            case "swipe":return "Swipe";
+            case "type_text":return "Type text";
+            default:return "Requested action";
+        }
+    }
+    private void updateUi(){
+        RelayService s=RelayService.current;boolean active=s!=null;
+        if(active)starting=false;
+        boolean ready=active&&s.connected;
+        if(ready&&!connectedBefore){connectedBefore=true;getPreferences(MODE_PRIVATE).edit().putBoolean("connected_before",true).apply();}
+        status.setBackground(shape(ready?0xffdcf5e8:PALE,20,0));status.setTextColor(ready?GREEN:BLUE);
+        setText(status,ready?"● Connected":active||starting?"● Connecting":"● Disconnected");
+        if(ready){
+            long mins=Math.max(1,(s.deadline-SystemClock.elapsedRealtime()+59999)/60000);
+            setText(heading,"Ready for your AI");setText(detail,"Switch to your AI chat and tell it what to do. About "+mins+" min remaining.");
+            setText(primary,"Disconnect");
+        }else if(active||starting){
+            setText(heading,"Connecting…");setText(detail,"Checking your private connection.");setText(primary,active?"Cancel connection":"Connecting…");
+        }else if(!hasCode){
+            setText(heading,"Connect your phone");setText(detail,"Pair once, then connect whenever you want AI help.");setText(primary,"Pair phone");
+        }else{
+            setText(heading,connectedBefore?"Ready to connect":"Finish pairing");
+            setText(detail,!RelayService.lastMessage.isEmpty()?RelayService.lastMessage:connectedBefore?"Tap Connect, then return to your AI chat.":"Paste your pairing code into ChatGPT. Once it confirms pairing, tap Connect.");
+            setText(primary,"Connect");
+        }
+        primary.setEnabled(!starting);
+        show(copyAgain,hasCode&&!active&&!starting&&!connectedBefore);
+        JSONObject pending=ready?s.task:null;
+        boolean control=pending!=null&&AppControlService.isControl(pending.optString("action"));
+        shown=control?null:pending;
+        show(requestCard,pending!=null);show(requestActions,!control&&pending!=null);
+        if(pending!=null){
+            setText(requestTitle,friendlyAction(pending.optString("action")));
+            setText(request,control?"Choose the requested app and approve from its Palm Relay panel.\n\n"+pending.optString("value"):pending.optString("value"));
+        }
+        approve.setEnabled(shown!=null&&!busy);decline.setEnabled(shown!=null&&!busy);
+        show(controlCard,ready);
+        if(ready){
+            AppControlService ac=AppControlService.instance;
+            boolean allowed=ac!=null;String selected=allowed?ac.armedPackage():null;
+            setText(controlDetail,selected!=null?"Control is active for "+selected+". You approve each request.":allowed?"Choose one app for up to five minutes.":"Optional: let your AI request taps, typing or screenshots.");
+            setText(selectApp,allowed?"Choose an app":"Enable app control");show(disableControl,selected!=null);
+        }
+    }
+    final Runnable refresh=new Runnable(){public void run(){updateUi();handler.postDelayed(this,500);}};
+    void selectTarget(){
+        AppControlService ac=AppControlService.instance;
+        if(ac==null||RelayService.current==null)return;
+        java.util.List<android.content.pm.ResolveInfo> apps=getPackageManager().queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0);
+        java.util.ArrayList<String> names=new java.util.ArrayList<>(),packages=new java.util.ArrayList<>();
+        for(android.content.pm.ResolveInfo ri:apps){
+            String pkg=ri.activityInfo.packageName;
+            if(!AppControlService.allowedPackage(pkg)||packages.contains(pkg))continue;
+            names.add(ri.loadLabel(getPackageManager()).toString());packages.add(pkg);
+        }
+        new AlertDialog.Builder(this).setTitle("Select one app (5 minutes maximum)").setItems(names.toArray(new String[0]),(d,n)->{
+            String pkg=packages.get(n);
+            new AlertDialog.Builder(this).setTitle("Allow control of "+names.get(n)+"?").setMessage("App: "+pkg+"\n\nEvery action needs your approval. Access stops after five minutes, on disconnect, or when your screen turns off. Do not choose sensitive apps.").setPositiveButton("Start",(dialog,w)->{
+                if(ac.arm(pkg)){Intent launch=getPackageManager().getLaunchIntentForPackage(pkg);if(launch!=null)startActivity(launch);}
+            }).setNegativeButton("Cancel",null).show();
+        }).setNegativeButton("Cancel",null).show();
     }
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     void decide(boolean yes){

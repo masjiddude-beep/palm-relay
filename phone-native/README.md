@@ -79,3 +79,7 @@ The private Android 12 test build deliberately targets API 32 and is not intende
 ## Private plugin gateway
 
 The cloud-only MCP gateway is deployed at `https://vvdwroqnbooerydaffet.supabase.co/functions/v1/palm-mcp/mcp`. Separate 256-bit bearer keys have basic, control or updates scopes, per-task ownership, expiry and revocation. See `plugins/README.md`. Apply `supabase/plugins.sql` and `supabase/phone_safe_cleanup.sql` after the original migrations. Verified using local protocol tests, rollback database tests, and a live HTTPS synthetic phone handshake, approved request, result and stop. Actual S10e testing remains pending.
+
+## Alpha 5: simplified phone dashboard
+
+The first-run screen shows only Pair phone, then Connect once a code is created. The dedicated cloud endpoint and private token are not editable or visible. Connecting, connected, and disconnected states expose only relevant controls; request review appears only for an actual pending task; app-control permission and app selection appear only during an active connection. Settings contains pairing reset, code recovery and explicit Android permission access. The exact action and payload remain visible for approval. All original local approval, scope, lock-screen and session protections remain in place. The existing alpha 4 debug APK may have a different signing key; Android may require removing that test build before installing alpha 5. Physical device verification remains pending.

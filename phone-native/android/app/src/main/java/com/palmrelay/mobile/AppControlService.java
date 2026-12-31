@@ -37,6 +37,7 @@ public final class AppControlService extends AccessibilityService {
         disarm();if(!allowedPackage(p)||RelayService.current==null)return false;
         target=p;expires=SystemClock.elapsedRealtime()+300000;return true;
     }
+    String armedPackage(){return target!=null&&SystemClock.elapsedRealtime()<expires?target:null;}
     void disarm(){target=null;expires=0;proposed=null;hide();}
     private boolean safe(){
         if(target==null||RelayService.current==null||!RelayService.current.running||SystemClock.elapsedRealtime()>=expires||getSystemService(KeyguardManager.class).isDeviceLocked()||!getSystemService(PowerManager.class).isInteractive())return false;

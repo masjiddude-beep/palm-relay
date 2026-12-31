@@ -11,6 +11,8 @@ import java.util.concurrent.*;
 
 public class RelayService extends Service {
     static volatile RelayService current;
+    static volatile String lastMessage="";
+    volatile boolean connected;
     volatile JSONObject task;
     volatile String state = "Connecting";
     volatile boolean running;
@@ -38,7 +40,7 @@ public class RelayService extends Service {
         if(i==null || "STOP".equals(i.getAction())) { halt(); return START_NOT_STICKY; }
         if(running) return START_NOT_STICKY;
         endpoint=i.getStringExtra("endpoint"); token=i.getStringExtra("token");
-        running=true; current=this; deadline=SystemClock.elapsedRealtime()+1800000;
+        running=true; connected=false; lastMessage=""; current=this; deadline=SystemClock.elapsedRealtime()+1800000;
         startForeground(17,notice("Connecting"));
         worker.scheduleWithFixedDelay(()->{
             if(!running)return;
@@ -48,9 +50,9 @@ public class RelayService extends Service {
                 JSONObject b=credentials();
                 JSONObject incoming=call("/phone/poll",b).optJSONObject("task");
                 if(!running)return;
-                task=incoming;
+                task=incoming; connected=true;
                 update(task==null?"Connected — waiting for a request":"Request waiting — tap to review");
-            } catch(Exception e) { task=null; update("Connection lost — stop and reconnect"); ui.post(this::halt); }
+            } catch(Exception e) { task=null; lastMessage=connected?"Connection lost. Tap Connect to try again.":"Could not connect. Make sure your pairing code was registered, then try again."; update("Connection lost — reconnect in Palm Relay"); ui.post(this::halt); }
         },0,3,TimeUnit.SECONDS);
         return START_NOT_STICKY;
     }
@@ -99,13 +101,13 @@ public class RelayService extends Service {
     }
     void halt() {
         if(!running){stopSelf();return;}
-        running=false; task=null; current=null;
+        running=false; connected=false; task=null; current=null;
         if(AppControlService.instance!=null)AppControlService.instance.disarm();
         try {worker.execute(()->{try{if(session!=null)call("/phone/stop",credentials());}catch(Exception ignored){}});}catch(Exception ignored){}
         stopForeground(true); stopSelf();
     }
     public void onDestroy() {
-        running=false; task=null; if(current==this)current=null;
+        running=false; connected=false; task=null; if(current==this)current=null;
         unregisterReceiver(off); worker.shutdown(); super.onDestroy();
     }
 }
