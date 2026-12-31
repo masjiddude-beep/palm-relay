@@ -45,3 +45,17 @@ test('phone-wide request and current-screen discovery stay in control scope',asy
  r=await parsed(await invoke('read_screen',{id:uuid}));
  assert.equal(JSON.parse(r.content[1].text).package,'com.example.app');
 });
+
+test('finish assistance is control-only and sends original grant id',async()=>{
+ auth={scope:'basic'};
+ let r=await parsed(await handler(req('tools/list')));
+ assert.ok(!r.tools.some(t=>t.name==='finish_assistance'));
+ assert.equal((await (await invoke('finish_assistance',{id:uuid})).json()).error.code,-32602);
+ auth={scope:'control'};result={finished:true,reconnecting:true};
+ r=await parsed(await handler(req('tools/list')));
+ assert.ok(r.tools.some(t=>t.name==='finish_assistance'));
+ assert.equal((await (await invoke('finish_assistance',{id:'bad'})).json()).error.code,-32602);
+ r=await parsed(await invoke('finish_assistance',{id:uuid}));
+ assert.equal(r.structuredContent.finished,true);
+ assert.equal(calls.at(-1).p_op,'finish');assert.equal(calls.at(-1).p_id,uuid);
+});

@@ -106,3 +106,15 @@ Consequential labels, ambiguous/unlabelled controls, third-party security
 permissions, and Android's protected installer/security surfaces still require
 appropriate user confirmation. This is intentionally not blind automatic
 approval of arbitrary security prompts.
+
+## Explicit task completion (compatible with alpha 8)
+When the final action has settled, the AI must call `finish_assistance` with the
+original approved assistance invitation ID, even if the task failed or was
+abandoned. For the private owner connector use
+`select palm_private.finish_assistance('<assistance-id>');`.
+The server binds the grant to the transport that accepted it, verifies ownership
+and latest-grant identity, clears retained screenshots and invalidates that
+transport. The phone disarms on its next poll and reconnects without a task
+grant. Pairing is preserved; a new task still needs one approval. The ten-minute
+timeout and local Stop remain fallback protections. The server does not infer
+completion automatically from a screenshot or app launch.

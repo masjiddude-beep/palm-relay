@@ -28,3 +28,9 @@ Use `request_assistance` with `package` and `purpose` before using app-control t
 
 ### Alpha 7 phone-wide assistance
 Prefer `request_phone_assistance({purpose})` for a multi-app task. The device grants the requesting AI a five-minute session after one approval. `open_app` and `open_url` can then switch permitted apps without another permission request. Use `request_current_screen({})` and `read_screen({id})` to identify the current eligible app; the image response includes its package. Keep exact package identifiers on tap, swipe and type requests. Pause at protected or sensitive windows and follow Android/user confirmations. Scope is control only; grant ends immediately on Stop, lock, disconnect, or expiry. The app-specific tool remains available for narrower tasks.
+
+## End task
+After the final action completes, call `finish_assistance({"id":"<original assistance task ID>"})`.
+Call it on success, abandonment or failure. If the relay reports pending work,
+settle or cancel it before finishing. This revokes the active grant and leaves the
+phone paired for a new request; it is not a phone-wide permanent disconnect.
