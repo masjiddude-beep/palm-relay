@@ -2,5 +2,8 @@ plugins { id 'com.android.application' }
 android {
     namespace 'com.palmrelay.mobile'
     compileSdk 35
+    // Private sideload test for Android 12; not a Google Play submission.
+    // Keep every other lint check active.
+    lint { disable 'ExpiredTargetSdkVersion' }
     defaultConfig { applicationId 'com.palmrelay.mobile'; minSdk 28; targetSdk 32; versionCode 20004; versionName '2.0-alpha4'; resValue 'string', 'default_relay', (project.findProperty('palmRelayEndpoint') ?: 'https://vvdwroqnbooerydaffet.supabase.co/functions/v1/palm-relay') }
 }
