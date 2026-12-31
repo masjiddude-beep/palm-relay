@@ -118,3 +118,26 @@ transport. The phone disarms on its next poll and reconnects without a task
 grant. Pairing is preserved; a new task still needs one approval. The ten-minute
 timeout and local Stop remain fallback protections. The server does not infer
 completion automatically from a screenshot or app launch.
+
+## Alpha 9 — gesture routing and session completion fixes
+
+Apply `supabase/finish_assistance_safe_cleanup.sql` after `finish_assistance.sql`
+(or apply only the new file to an existing alpha 8 deployment). The replacement
+retains the same privileges, owner/current-transport verification and busy
+guard, while explicitly scoping screenshot deletion to existing tasks to
+satisfy hosted safeupdate. No re-pairing or Edge Function redeploy is required
+for this server-only correction. `supabase/test_finish_assistance.sql` is a
+rollback regression test for a disposable unpaired database, not production.
+
+On Android 11 and newer, gesture checks use the active app's exact accessibility
+window ID, touchable region and window layer. A swipe no longer rejects merely
+because a background window or the empty corner of its bounding rectangle
+overlaps. It still rejects paths outside the target or through another window
+at or above its layer. Existing lock, grant, protected-screen and password
+checks are unchanged. Geometry and occlusion failures return the existing
+protected-or-unavailable-window status rather than the generic action error.
+Older Android versions retain their conservative bounds guard. Run
+`GesturePathPolicyTest` in addition to the existing grant tests. The new APK
+version is 2.0-alpha9 (20009); a debug signing-key mismatch may require a
+user-confirmed reinstall and re-pairing. A physical Chrome test remains
+necessary to confirm the reported device-specific failure is resolved.

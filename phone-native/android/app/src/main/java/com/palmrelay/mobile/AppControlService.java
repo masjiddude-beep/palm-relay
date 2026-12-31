@@ -271,10 +271,14 @@ public final class AppControlService extends AccessibilityService {
     private void execute(RelayService relay,JSONObject task,boolean automatic){
         String id=task.optString("id");
         try{
-            if(RelayService.current!=relay||!safe()||(automatic&&(!grantMatches(relay,task)||!routine(relay,task))))throw new SecurityException();
+            if(RelayService.current!=relay||!safe()||(automatic&&(!grantMatches(relay,task)||!routine(relay,task)))){
+                relay.failure(id,"protected_or_unavailable_window");busy=false;return;
+            }
             JSONObject spec=new JSONObject(task.getString("value"));
             String action=task.getString("action"),pkg=spec.getString("package");
-            if(!target.equals(pkg)&&!("screen".equals(action)&&"current".equals(pkg)&&phoneGrant(relay,task)))throw new SecurityException();
+            if(!target.equals(pkg)&&!("screen".equals(action)&&"current".equals(pkg)&&phoneGrant(relay,task))){
+                relay.failure(id,"window_changed");busy=false;return;
+            }
             if("screen".equals(action)){
                 if(Build.VERSION.SDK_INT<30)throw new SecurityException();
                 captureScreen(relay,task,automatic);
@@ -297,7 +301,9 @@ public final class AppControlService extends AccessibilityService {
             Path path=new Path();path.moveTo(x,y);long ms=80;float x2=x,y2=y;
             if("swipe".equals(action)){x2=coord(spec,"x2",dm.widthPixels);y2=coord(spec,"y2",dm.heightPixels);path.lineTo(x2,y2);ms=400;}
             else if(!"tap".equals(action))throw new SecurityException();
-            if(!targetPathSafe(x,y,x2,y2))throw new SecurityException();
+            if(!targetPathSafe(x,y,x2,y2)){
+                relay.failure(id,"protected_or_unavailable_window");busy=false;return;
+            }
             boolean sent=dispatchGesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(path,0,ms)).build(),new GestureResultCallback(){
                 public void onCompleted(GestureDescription g){relay.result(id,true);busy=false;}
                 public void onCancelled(GestureDescription g){relay.result(id,false);busy=false;}
@@ -362,10 +368,18 @@ public final class AppControlService extends AccessibilityService {
             relay.screenResult(task.optString("id"),android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP),target);
         }finally{masked.recycle();}
     }
-    // Do not let a normalized gesture cross a split screen, overlay or other window.
+    // Do not let a gesture cross into a split screen, keyboard, overlay or other
+    // window. Android 11+ exposes each window's true touchable region and z-order.
     private boolean targetPathSafe(float x,float y,float x2,float y2){
         AccessibilityNodeInfo root=getRootInActiveWindow();if(root==null)return false;
-        Rect bounds=new Rect();try{root.getBoundsInScreen(bounds);}finally{root.recycle();}
+        Rect bounds=new Rect();int windowId;
+        try{
+            if(!target.contentEquals(root.getPackageName()))return false;
+            root.getBoundsInScreen(bounds);windowId=root.getWindowId();
+        }finally{root.recycle();}
+        if(bounds.isEmpty())return false;
+        if(Build.VERSION.SDK_INT>=30)return regionPathSafe(bounds,windowId,x,y,x2,y2);
+        // Pre-API 30 cannot expose the exact touchable region; retain fail-closed bounds checks.
         Rect area=new Rect((int)Math.min(x,x2),(int)Math.min(y,y2),(int)Math.max(x,x2)+1,(int)Math.max(y,y2)+1);
         if(!bounds.contains(area))return false;
         for(AccessibilityWindowInfo w:getWindows()){
@@ -374,6 +388,36 @@ public final class AppControlService extends AccessibilityService {
             AccessibilityNodeInfo n=w.getRoot();try{if(n==null||!target.contentEquals(n.getPackageName()))return false;}finally{if(n!=null)n.recycle();}
         }
         return true;
+    }
+    @android.annotation.TargetApi(30)
+    private boolean regionPathSafe(Rect rootBounds,int targetId,float x,float y,float x2,float y2){
+        List<GesturePathPolicy.Window> windows=new ArrayList<>();
+        for(AccessibilityWindowInfo w:getWindows()){
+            if(w.getDisplayId()!=Display.DEFAULT_DISPLAY)continue;
+            boolean verified=false;
+            if(w.getId()==targetId&&w.getType()==AccessibilityWindowInfo.TYPE_APPLICATION){
+                AccessibilityNodeInfo n=w.getRoot();
+                try{verified=n!=null&&target.contentEquals(n.getPackageName());}finally{if(n!=null)n.recycle();}
+            }
+            Region region=new Region();w.getRegionInScreen(region);
+            List<GesturePathPolicy.Box> parts=new ArrayList<>();
+            RegionIterator iterator=new RegionIterator(region);Rect r=new Rect();
+            while(iterator.next(r)){
+                if(parts.size()>=4096)return false;
+                if(!r.isEmpty())parts.add(new GesturePathPolicy.Box(r.left,r.top,r.right,r.bottom));
+            }
+            // If an obscuring window has no reliable region, treat its bounds as
+            // blocked. The target itself must have a nonempty touchable region.
+            if(parts.isEmpty()&&w.getId()!=targetId){
+                w.getBoundsInScreen(r);
+                if(!r.isEmpty())parts.add(new GesturePathPolicy.Box(r.left,r.top,r.right,r.bottom));
+            }
+            windows.add(new GesturePathPolicy.Window(w.getId(),w.getLayer(),verified,parts));
+        }
+        GesturePathPolicy.Decision result=GesturePathPolicy.check(targetId,
+            new GesturePathPolicy.Box(rootBounds.left,rootBounds.top,rootBounds.right,rootBounds.bottom),
+            windows,x,y,x2,y2);
+        return result==GesturePathPolicy.Decision.ALLOWED;
     }
     private float coord(JSONObject spec,String key,int size)throws JSONException{
         double d=spec.getDouble(key);if(!Double.isFinite(d)||d<0.06||d>0.94)throw new SecurityException();return (float)(d*size);
