@@ -28,6 +28,7 @@ public final class AppControlService extends AccessibilityService {
     private JSONObject proposed;
     private boolean busy;
     private long consentRevision;
+    private static final long PHONE_TASK_MS=600000L;
     final Runnable tick=new Runnable(){public void run(){refresh();ui.postDelayed(this,500);}};
     static boolean isControl(String a){return Arrays.asList("screen","tap","swipe","type_text").contains(a);}
     static boolean allowedPackage(String p){
@@ -73,7 +74,7 @@ public final class AppControlService extends AccessibilityService {
         if(root!=null)try{CharSequence name=root.getPackageName();if(name!=null&&allowedPackage(name.toString()))pkg=name.toString();}finally{root.recycle();}
         target=pkg;
     }
-    void disarm(){consentRevision++;target=null;grant=null;expires=0;proposed=null;hide();}
+    void disarm(){consentRevision++;target=null;grant=null;expires=0;proposed=null;RelayService r=RelayService.current;if(r!=null)r.fastUntil=0;hide();}
     private boolean safe(){
         RelayService relay=RelayService.current;
         if(target==null||!ready(relay)||armedGeneration!=relay.generation.get()||SystemClock.elapsedRealtime()>=expires)return false;
@@ -112,7 +113,7 @@ public final class AppControlService extends AccessibilityService {
             proposed=t;if(overlay==null)show();if(overlay==null)return;
             String pkg=invitation.optString("package"),who=t.optString("requested_by","Your AI");
             boolean entire="assist_phone".equals(t.optString("action"));
-            prompt.setText(who+" requests access to "+(entire?"your phone":appName(pkg))+"\nTask: "+invitation.optString("purpose")+"\nAllow "+(entire?"switching between permitted apps, viewing and routine interaction":"app viewing and routine interaction")+" for 5 minutes? Android confirmations still apply. Stop anytime.");
+            prompt.setText(who+" requests access to "+(entire?"your phone":appName(pkg))+"\nTask: "+invitation.optString("purpose")+"\nAllow "+(entire?"switching between permitted apps, viewing and routine interaction":"app viewing and routine interaction")+" for "+(entire?"up to 10 minutes":"5 minutes")+"? Routine control is included. Sensitive requests and Android confirmations still apply. Stop anytime.");
             yes.setText("Allow");yes.setVisibility(View.VISIBLE);no.setVisibility(View.VISIBLE);return;
         }
         refreshForeground();
@@ -158,23 +159,40 @@ public final class AppControlService extends AccessibilityService {
             try{return routineTarget(root,x,y,0,new int[]{0})==1;}finally{root.recycle();}
         }catch(Exception e){return false;}
     }
-    // Unknown or potentially consequential taps still need local confirmation.
-    // Labels are only a conservative heuristic, never a claim of semantic guarantees.
+    // A hit on the actual short control label is relevant. Text on an enclosing
+    // chat bubble, article, or web page must not veto a nested download/link.
+    // Unknown/unlabelled controls and consequential actions still require review.
     private int routineTarget(AccessibilityNodeInfo node,int x,int y,int depth,int[] visited){
+        return hitControl(node,x,y,depth,visited)==1?1:0;
+    }
+    // -1 review, 0 no actionable evidence, 1 routine clickable, 2 short
+    // routine text within a clickable ancestor (e.g. a link's inner text).
+    private int hitControl(AccessibilityNodeInfo node,int x,int y,int depth,int[] visited){
         if(++visited[0]>600||depth>30)return -1;
         if(!node.isVisibleToUser())return 0;
         Rect r=new Rect();node.getBoundsInScreen(r);if(!r.contains(x,y))return 0;
         if(node.isPassword())return -1;
-        String label=(String.valueOf(node.getText())+" "+String.valueOf(node.getContentDescription())).trim().toLowerCase(Locale.ROOT);
-        if(label.matches("(?s).*(send|pay|buy|purchas|delete|remove|confirm|submit|install|allow|sign in|log in|password|account|security|transfer|subscribe|publish|post|share|call|message|clear|reset|order|accept|agree|checkout|authorize|credit|bank|refund|cancel).*"))return -1;
-        int hit=0;
+        boolean clickable=node.isEnabled()&&(node.isClickable()||node.isCheckable()||node.isEditable()||
+            (node.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)));
+        CharSequence t=node.getText(),d=node.getContentDescription();
+        int label=TapPolicy.classify(t==null?null:t.toString(),d==null?null:d.toString());
+        int childHit=0;
         for(int i=0;i<node.getChildCount();i++){
             AccessibilityNodeInfo child=node.getChild(i);
-            if(child!=null)try{int result=routineTarget(child,x,y,depth+1,visited);if(result<0)return -1;if(result>0)hit=result;}finally{child.recycle();}
+            if(child!=null)try{
+                int result=hitControl(child,x,y,depth+1,visited);
+                if(result<0)return -1;
+                if(result==1)childHit=1;
+                else if(result==2&&childHit==0)childHit=2;
+            }finally{child.recycle();}
         }
-        if(hit==1)return 1;
-        if(!node.isClickable()||!node.isEnabled())return 0;
-        return label.replace("null","").trim().isEmpty()?-1:1;
+        // A specific labelled clickable ancestor can still be a sensitive action;
+        // non-clickable enclosing text is irrelevant when a nested control is hit.
+        if(label==TapPolicy.REVIEW&&(clickable||childHit==0))return -1;
+        if(childHit==1)return 1;
+        if(clickable&&(label==TapPolicy.ROUTINE||childHit==2))return 1;
+        if(clickable)return -1;
+        return childHit==2||label==TapPolicy.ROUTINE?2:0;
     }
     private void show(){
         try{
@@ -204,11 +222,11 @@ public final class AppControlService extends AccessibilityService {
                 try{
                     if(!ready(relay))throw new SecurityException();
                     if("assist_phone".equals(task.optString("action"))){
-                        disarm();armedGeneration=relay.generation.get();expires=SystemClock.elapsedRealtime()+300000;
-                        grant=new SessionGrant(owner(task),"*",armedGeneration,expires);refreshForeground();launched=true;
+                        disarm();armedGeneration=relay.generation.get();expires=SystemClock.elapsedRealtime()+PHONE_TASK_MS;
+                        grant=new SessionGrant(owner(task),"*",armedGeneration,expires);relay.fastUntil=expires;refreshForeground();launched=true;
                     }else{
                         if(!arm(pkg))throw new SecurityException();
-                        grant=new SessionGrant(owner(task),pkg,armedGeneration,expires);
+                        grant=new SessionGrant(owner(task),pkg,armedGeneration,expires);relay.fastUntil=expires;
                         Intent i=getPackageManager().getLaunchIntentForPackage(pkg);
                         if(i==null)throw new SecurityException();
                         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);launched=true;

@@ -14,6 +14,8 @@ public class RelayService extends Service {
     static volatile RelayService current;
     static volatile String lastMessage="";
     volatile boolean connected;
+    volatile long fastUntil;
+    private long lastPoll;
     volatile boolean pauseRequested;
     final AtomicLong generation=new AtomicLong();
     volatile JSONObject task;
@@ -64,12 +66,15 @@ public class RelayService extends Service {
             }
             if(session!=null&&SystemClock.elapsedRealtime()>=deadline){invalidateControl();closeSession();}
             try{
+                long now=SystemClock.elapsedRealtime();
+                if(session!=null&&connected&&now>=fastUntil&&now-lastPoll<2800)return;
                 long epoch=generation.get();
                 if(session==null){
                     session=call("/phone/begin",new JSONObject()).getString("session");
                     deadline=SystemClock.elapsedRealtime()+1800000;
                 }
                 if(!running||pauseRequested||!unlocked()||epoch!=generation.get()){closeSession();return;}
+                lastPoll=SystemClock.elapsedRealtime();
                 JSONObject incoming=call("/phone/poll",credentials()).optJSONObject("task");
                 if(!running||pauseRequested||!unlocked()||epoch!=generation.get()){closeSession();return;}
                 task=incoming;connected=true;
@@ -80,7 +85,7 @@ public class RelayService extends Service {
                 if(!hadSession){lastMessage="Could not connect. Confirm your pairing code in ChatGPT, then try again.";ui.post(this::halt);}
                 else{lastMessage="Connection interrupted; reconnecting.";update("Reconnecting — access stopped");}
             }
-        },0,3,TimeUnit.SECONDS);
+        },0,1,TimeUnit.SECONDS);
         return START_NOT_STICKY;
     }
     JSONObject credentials() throws JSONException { return new JSONObject().put("session",session); }

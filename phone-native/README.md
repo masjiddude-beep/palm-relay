@@ -95,3 +95,14 @@ Deploy `supabase/assist_session.sql` after the earlier cloud migrations and `sup
 After the one-time Android accessibility setup, the AI requests `assist_phone` with a short purpose. The user approves one popup. For five minutes, the same AI on the same live unlocked relay session may launch eligible apps, open HTTPS links, obtain the current eligible screen, and perform routine actions without choosing an app again. Explicitly named packages remain mandatory for gestures and typing, and sensitive or ambiguous actions and Android's installer/security confirmations are not bypassed. A visible Stop control ends local consent. Screen lock, connection loss and expiry also end it. Protected windows are excluded; masking blackens areas outside the active app and intersecting system, keyboard and other-app windows. This is not full or background device access.
 
 Deploy `supabase/phone_wide.sql`, then the updated `palm-relay` and `palm-mcp` functions. Older clients retain app-specific behavior. In the private owner connector, call `palm_private.request('assist_phone','{"purpose":"Find and open my latest APK"}')`, then check the task status. After consent, launch the intended app, and use `palm_private.request('screen','{"package":"current"}')` to obtain a masked screenshot; `palm_private.screen_chunk` identifies the actual package. Control steps still specify the exact current app. The failure status includes a bounded diagnostic code (no screenshot or private text). The MCP equivalents are `request_phone_assistance`, `request_current_screen`, `read_screen`, `open_app`, `open_url` and explicit-package control tools. No production signing or real-device validation is implied by the debug build.
+
+## Alpha 8 — faster one-task approval
+A phone-wide grant is up to ten minutes (still revoked on Stop, screen lock,
+disconnect, or expiry). Polling accelerates to one second during a grant, with
+normal idle polling retained. Tap classification examines actual hit controls
+instead of using surrounding chat message text as a button label. Download
+links and labelled routine controls are covered by the original task consent.
+Consequential labels, ambiguous/unlabelled controls, third-party security
+permissions, and Android's protected installer/security surfaces still require
+appropriate user confirmation. This is intentionally not blind automatic
+approval of arbitrary security prompts.
