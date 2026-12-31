@@ -41,6 +41,11 @@ jobs:
           test -x "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/35.0.0/apksigner"
       - name: Compile and lint Android app
         run: gradle --no-daemon -p phone-native/android assembleDebug lintDebug
+      - name: Report lint findings
+        if: always()
+        run: |
+          report=phone-native/android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+          if [ -f "$report" ]; then cat "$report"; fi
       - name: Verify signed test APK
         run: |
           "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/35.0.0/apksigner" verify --verbose phone-native/android/app/build/outputs/apk/debug/app-debug.apk

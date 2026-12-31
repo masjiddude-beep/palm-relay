@@ -22,7 +22,7 @@ public final class UpdateActivity extends Activity {
     File verified; String url,packageName,hash;
     public void onCreate(Bundle b){
         super.onCreate(b);
-        LinearLayout layout=new LinearLayout(this);layout.setOrientation(1);layout.setPadding(28,28,28,28);setContentView(layout);
+        LinearLayout layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);layout.setPadding(28,28,28,28);setContentView(layout);
         state=new TextView(this);state.setTextSize(24);layout.addView(state);
         details=new TextView(this);layout.addView(details);
         download=new Button(this);download.setText("Download and verify");layout.addView(download);

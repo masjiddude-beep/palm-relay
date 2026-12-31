@@ -110,21 +110,7 @@ public final class AppControlService extends AccessibilityService {
             String action=task.getString("action");
             if("screen".equals(action)){
                 if(Build.VERSION.SDK_INT<30)throw new SecurityException();
-                takeScreenshot(android.view.Display.DEFAULT_DISPLAY,getMainExecutor(),new TakeScreenshotCallback(){
-                    public void onSuccess(ScreenshotResult r){
-                        try{
-                            if(!safe()||RelayService.current!=relay)throw new SecurityException();
-                            Bitmap bitmap=Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(),r.getColorSpace());
-                            if(bitmap==null)throw new Exception();
-                            Bitmap copy=bitmap.copy(Bitmap.Config.ARGB_8888,false);
-                            if(copy==null)throw new Exception();
-                            ScreenReviewActivity.offer(copy,relay,id,target);
-                            startActivity(new Intent(AppControlService.this,ScreenReviewActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                        }catch(Exception e){relay.result(id,false);}
-                        finally{r.getHardwareBuffer().close();busy=false;}
-                    }
-                    public void onFailure(int err){relay.result(id,false);busy=false;}
-                });
+                captureScreen(relay,id);
                 return;
             }
             if("type_text".equals(action)){
@@ -150,6 +136,25 @@ public final class AppControlService extends AccessibilityService {
             },ui);
             if(!sent){relay.result(id,false);busy=false;}
         }catch(Exception e){relay.result(id,false);busy=false;}
+    }
+    // Called only after the SDK_INT >= 30 guard in execute().
+    @android.annotation.TargetApi(30)
+    private void captureScreen(RelayService relay,String id) {
+        takeScreenshot(android.view.Display.DEFAULT_DISPLAY,getMainExecutor(),new TakeScreenshotCallback(){
+                    public void onSuccess(ScreenshotResult r){
+                        try{
+                            if(!safe()||RelayService.current!=relay)throw new SecurityException();
+                            Bitmap bitmap=Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(),r.getColorSpace());
+                            if(bitmap==null)throw new Exception();
+                            Bitmap copy=bitmap.copy(Bitmap.Config.ARGB_8888,false);
+                            if(copy==null)throw new Exception();
+                            ScreenReviewActivity.offer(copy,relay,id,target);
+                            startActivity(new Intent(AppControlService.this,ScreenReviewActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        }catch(Exception e){relay.result(id,false);}
+                        finally{r.getHardwareBuffer().close();busy=false;}
+                    }
+                    public void onFailure(int err){relay.result(id,false);busy=false;}
+                });
     }
     private float coord(JSONObject spec,String key,int size)throws JSONException{
         double d=spec.getDouble(key);if(!Double.isFinite(d)||d<0.06||d>0.94)throw new SecurityException();return (float)(d*size);

@@ -28,7 +28,7 @@ public final class ScreenReviewActivity extends Activity {
             image=pending;pending=null;relay=service;service=null;id=taskId;expires=deadline;
         }
         if(image==null||relay==null||RelayService.current!=relay||SystemClock.elapsedRealtime()>=expires){finish();return;}
-        LinearLayout root=new LinearLayout(this);root.setOrientation(1);setContentView(root);
+        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);setContentView(root);
         TextView label=new TextView(this);label.setText("Review the screenshot. Share only if there is no private information. This expires automatically.");root.addView(label);
         ImageView iv=new ImageView(this);iv.setImageBitmap(image);iv.setScaleType(ImageView.ScaleType.FIT_CENTER);root.addView(iv,new LinearLayout.LayoutParams(-1,0,1));
         Button share=new Button(this);share.setText("Share screenshot with paired chat");root.addView(share);

@@ -36,7 +36,7 @@ public class MainActivity extends Activity {
     private Button button(LinearLayout root,String label){Button b=new Button(this);b.setText(label);root.addView(b);return b;}
     public void onCreate(Bundle b){
         super.onCreate(b);pairing=new Pairing(this);
-        ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(1);
+        ScrollView scroll=new ScrollView(this);LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         int p=(int)(24*getResources().getDisplayMetrics().density);root.setPadding(p,p,p,p);scroll.addView(root);setContentView(scroll);
         text(root,"Palm Relay",30);status=text(root,"Disconnected",18);
         text(root,"Pair to your private relay server. Sessions end after 30 minutes or when the screen turns off.",14);
