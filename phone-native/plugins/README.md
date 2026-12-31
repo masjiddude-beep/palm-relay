@@ -22,3 +22,6 @@ Keep PALM_RELAY_TOKEN in a secure local environment. Other MCP-compatible client
 Owner management: `select palm_private.plugin_list();` and `select palm_private.plugin_revoke('<plugin UUID>');`. Revocation cancels pending actions and removes retained screenshots, but cannot recall a previously approved in-flight Android action. Re-pairing a different device invalidates prior keys. Existing APK approval UI does not display the plugin's name; it does display exact action and payload. No sensitive apps, credentials, hidden actions, or background screen access.
 
 Testing: 10 protocol tests, live database scope/ownership/approval/revocation transaction, and a complete live HTTPS synthetic phone cycle passed. Physical phone test pending.
+
+### Alpha 6 phone assistance
+Use `request_assistance` with `package` and `purpose` before using app-control tools. The owner receives a popup and can approve an app-specific five-minute local grant. Routine app-scoped screen/tap/scroll/type requests may then proceed without another popup. Sensitive/unclear taps and actions outside the grant require separate local approval. The app stays available while unlocked if the owner enabled availability; locking revokes the local grant. Android Accessibility must be enabled once. This connection requires the alpha 6 APK; physical device testing is pending.

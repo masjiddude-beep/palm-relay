@@ -87,15 +87,15 @@ public class MainActivity extends Activity {
         requestActions.addView(decline,left);requestActions.addView(approve,new LinearLayout.LayoutParams(0,-2,1));
         approve.setOnClickListener(v->decide(true));decline.setOnClickListener(v->decide(false));show(requestCard,false);
 
-        controlCard=card(root);((LinearLayout.LayoutParams)controlCard.getLayoutParams()).topMargin=dp(10);label(controlCard,"App control",20,INK,true);gap(controlCard,6);
+        controlCard=card(root);((LinearLayout.LayoutParams)controlCard.getLayoutParams()).topMargin=dp(10);label(controlCard,"Screen access",20,INK,true);gap(controlCard,6);
         controlDetail=label(controlCard,"",15,MUTED,false);gap(controlCard,12);
-        selectApp=button(controlCard,"Choose an app",false);selectApp.setOnClickListener(v->{
-            if(AppControlService.instance==null)enableControl();else selectTarget();
-        });
+        selectApp=button(controlCard,"Enable screen access",false);selectApp.setOnClickListener(v->enableControl());
         disableControl=button(controlCard,"Stop app control",false);((LinearLayout.LayoutParams)disableControl.getLayoutParams()).topMargin=dp(10);
         disableControl.setOnClickListener(v->{if(AppControlService.instance!=null)AppControlService.instance.disarm();});show(controlCard,false);
-        gap(root,18);label(root,"You’re always in control. Every request needs your approval. Connections end after 30 minutes or when your screen turns off.",13,MUTED,false);
+        gap(root,18);label(root,"You approve AI access. Locking your phone or tapping Stop ends screen control.",13,MUTED,false);
         updateUi();
+        if(hasCode&&RelayService.current==null&&getSharedPreferences("availability",MODE_PRIVATE).getBoolean("enabled",false))
+            handler.post(()->{if(resumed&&RelayService.current==null&&!starting)mainAction();});
     }
     private void mainAction(){
         RelayService s=RelayService.current;
@@ -105,7 +105,7 @@ public class MainActivity extends Activity {
         try{
             String e=cloud(),t=pairing.read(e);
             if(!t.matches("[A-Za-z0-9_-]{43}"))throw new Exception();
-            starting=true;updateUi();
+            starting=true;getSharedPreferences("availability",MODE_PRIVATE).edit().putBoolean("enabled",true).apply();updateUi();
             startForegroundService(new Intent(this,RelayService.class).putExtra("endpoint",e).putExtra("token",t));
             handler.postDelayed(()->{starting=false;updateUi();},4000);
         }catch(Exception e){starting=false;toast("Could not connect. Copy your pairing code or reset pairing in Settings.");updateUi();}
@@ -136,12 +136,12 @@ public class MainActivity extends Activity {
         if(s!=null||starting){new AlertDialog.Builder(this).setTitle("Settings").setMessage("Disconnect before changing your pairing. App permissions are managed in Android settings.").setPositiveButton("OK",null).show();return;}
         new AlertDialog.Builder(this).setTitle("Settings").setItems(new String[]{"Copy pairing code","Reset pairing","Android permissions"},(d,n)->{
             if(n==0)createPairing();
-            else if(n==1)new AlertDialog.Builder(this).setTitle("Reset pairing?").setMessage("This removes the phone’s saved key. You will need to pair again.").setPositiveButton("Reset",(a,w)->{pairing.clear();hasCode=false;connectedBefore=false;RelayService.lastMessage="";getPreferences(MODE_PRIVATE).edit().remove("connected_before").apply();updateUi();}).setNegativeButton("Cancel",null).show();
+            else if(n==1)new AlertDialog.Builder(this).setTitle("Reset pairing?").setMessage("This removes the phone’s saved key. You will need to pair again.").setPositiveButton("Reset",(a,w)->{pairing.clear();getSharedPreferences("availability",MODE_PRIVATE).edit().putBoolean("enabled",false).apply();hasCode=false;connectedBefore=false;RelayService.lastMessage="";getPreferences(MODE_PRIVATE).edit().remove("connected_before").apply();updateUi();}).setNegativeButton("Cancel",null).show();
             else enableControl();
         }).setNegativeButton("Close",null).show();
     }
     private void enableControl(){
-        new AlertDialog.Builder(this).setTitle("Allow app control").setMessage("Android requires your permission to let Palm Relay inspect your chosen app or perform approved taps. You'll still approve every action and screenshot. You can turn this off at any time.")
+        new AlertDialog.Builder(this).setTitle("Allow app control").setMessage("Android requires a one-time permission to show access requests and interact with approved apps. No screen access until you allow a specific AI task. You can stop or revoke access at any time.")
           .setPositiveButton("Open Android settings",(d,w)->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))).setNegativeButton("Not now",null).show();
     }
     private String friendlyAction(String a){
@@ -150,6 +150,7 @@ public class MainActivity extends Activity {
             case "open_app":return "Open app";
             case "share_text":return "Share text";
             case "update_app":return "Update app";
+            case "assist_session":return "AI requests access";
             case "screen":return "Share screenshot";
             case "tap":return "Tap";
             case "swipe":return "Swipe";
@@ -163,11 +164,10 @@ public class MainActivity extends Activity {
         boolean ready=active&&s.connected;
         if(ready&&!connectedBefore){connectedBefore=true;getPreferences(MODE_PRIVATE).edit().putBoolean("connected_before",true).apply();}
         status.setBackground(shape(ready?0xffdcf5e8:PALE,20,0));status.setTextColor(ready?GREEN:BLUE);
-        setText(status,ready?"● Connected":active||starting?"● Connecting":"● Disconnected");
+        setText(status,ready?"● Available":active||starting?"● Connecting":"● Disconnected");
         if(ready){
-            long mins=Math.max(1,(s.deadline-SystemClock.elapsedRealtime()+59999)/60000);
-            setText(heading,"Ready for your AI");setText(detail,"Switch to your AI chat and tell it what to do. About "+mins+" min remaining.");
-            setText(primary,"Disconnect");
+            setText(heading,"Ready for your AI");setText(detail,"Return to your AI chat. When it requests access, tap Allow on the popup.");
+            setText(primary,"Go offline");
         }else if(active||starting){
             setText(heading,"Connecting…");setText(detail,"Checking your private connection.");setText(primary,active?"Cancel connection":"Connecting…");
         }else if(!hasCode){
@@ -180,20 +180,22 @@ public class MainActivity extends Activity {
         primary.setEnabled(!starting);
         show(copyAgain,hasCode&&!active&&!starting&&!connectedBefore);
         JSONObject pending=ready?s.task:null;
-        boolean control=pending!=null&&AppControlService.isControl(pending.optString("action"));
+        boolean invitation=pending!=null&&"assist_session".equals(pending.optString("action"));
+        boolean control=pending!=null&&(invitation||AppControlService.isControl(pending.optString("action")));
         shown=control?null:pending;
-        show(requestCard,pending!=null);show(requestActions,!control&&pending!=null);
+        show(requestCard,pending!=null&&(!invitation||AppControlService.instance==null));show(requestActions,!control&&pending!=null);
         if(pending!=null){
             setText(requestTitle,friendlyAction(pending.optString("action")));
-            setText(request,control?"Choose the requested app and approve from its Palm Relay panel.\n\n"+pending.optString("value"):pending.optString("value"));
+            setText(request,invitation?"Enable screen access once to receive the approval popup.":control?"Approve from the Palm Relay panel in the app.\n\n"+pending.optString("value"):pending.optString("value"));
         }
         approve.setEnabled(shown!=null&&!busy);decline.setEnabled(shown!=null&&!busy);
-        show(controlCard,ready);
+        show(controlCard,false);
         if(ready){
             AppControlService ac=AppControlService.instance;
             boolean allowed=ac!=null;String selected=allowed?ac.armedPackage():null;
-            setText(controlDetail,selected!=null?"Control is active for "+selected+". You approve each request.":allowed?"Choose one app for up to five minutes.":"Optional: let your AI request taps, typing or screenshots.");
-            setText(selectApp,allowed?"Choose an app":"Enable app control");show(disableControl,selected!=null);
+            show(controlCard,!allowed||selected!=null);
+            setText(controlDetail,selected!=null?"AI access is active. Stop at any time.":"Enable once to receive AI access popups.");
+            show(selectApp,!allowed);show(disableControl,selected!=null);
         }
     }
     final Runnable refresh=new Runnable(){public void run(){updateUi();handler.postDelayed(this,500);}};

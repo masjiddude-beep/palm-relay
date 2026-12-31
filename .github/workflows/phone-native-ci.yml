@@ -39,6 +39,11 @@ jobs:
           sdkmanager --version
           test -f "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/platforms/android-35/android.jar"
           test -x "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/35.0.0/apksigner"
+      - name: Verify local session grant policy
+        run: |
+          mkdir -p /tmp/palm-grant-test
+          javac -d /tmp/palm-grant-test phone-native/android/app/src/main/java/com/palmrelay/mobile/SessionGrant.java phone-native/android/tests/SessionGrantTest.java
+          java -cp /tmp/palm-grant-test com.palmrelay.mobile.SessionGrantTest
       - name: Compile and lint Android app
         run: gradle --no-daemon -p phone-native/android assembleDebug lintDebug
       - name: Report lint findings

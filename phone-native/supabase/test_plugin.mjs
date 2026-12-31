@@ -18,3 +18,13 @@ test('invalid URLs and extras',async()=>{for(const a of [{url:'http://example.or
 test('control scope and screenshots',async()=>{auth={scope:'control'};assert.equal((await (await invoke('tap',{package:'com.example.app',x:0,y:.5})).json()).error.code,-32602);assert.equal((await parsed(await invoke('tap',{package:'com.example.app',x:.5,y:.5}))).structuredContent.state,'pending');result={image:'/9j/2Q=='};assert.equal((await parsed(await invoke('read_screen',{id:uuid}))).content[0].type,'image');result={error:'not_found'};assert.equal((await parsed(await invoke('read_screen',{id:uuid}))).isError,true)});
 test('update scope separate',async()=>{auth={scope:'updates'};let r=await parsed(await handler(req('tools/list')));assert.ok(r.tools.some(t=>t.name==='request_update'));assert.ok(!r.tools.some(t=>t.name==='read_screen'));assert.equal((await (await invoke('request_update',{package:'com.example.app',url:'https://example.org/a.apk',sha256:'BAD'})).json()).error.code,-32602)});
 test('revoked/invalid credentials and rate limits',async()=>{auth={error:'unauthorized'};assert.equal((await handler(req('tools/list'))).status,401);auth={error:'rate_limited'};assert.equal((await handler(req('tools/list'))).status,429)});
+
+test('assistance requires explicit app and task purpose and control scope',async()=>{
+ auth={scope:'basic'};let r=await parsed(await handler(req('tools/list')));assert.ok(!r.tools.some(t=>t.name==='request_assistance'));
+ auth={scope:'control'};result={id:uuid,state:'pending',requires_phone_approval:true};
+ r=await parsed(await handler(req('tools/list')));assert.ok(r.tools.some(t=>t.name==='request_assistance'));
+ assert.equal((await (await invoke('request_assistance',{package:'com.example.app'})).json()).error.code,-32602);
+ const ok=await parsed(await invoke('request_assistance',{package:'com.example.app',purpose:'Open the settings screen within this app'}));
+ assert.equal(ok.structuredContent.requires_phone_approval,true);assert.equal(calls.at(-1).p_action,'assist_session');
+ assert.equal(JSON.parse(calls.at(-1).p_value).package,'com.example.app');
+});

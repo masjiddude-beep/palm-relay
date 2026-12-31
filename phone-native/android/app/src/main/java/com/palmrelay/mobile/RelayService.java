@@ -8,11 +8,14 @@ import java.net.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class RelayService extends Service {
     static volatile RelayService current;
     static volatile String lastMessage="";
     volatile boolean connected;
+    volatile boolean pauseRequested;
+    final AtomicLong generation=new AtomicLong();
     volatile JSONObject task;
     volatile String state = "Connecting";
     volatile boolean running;
@@ -21,7 +24,7 @@ public class RelayService extends Service {
     final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
     final Handler ui = new Handler(Looper.getMainLooper());
     final BroadcastReceiver off = new BroadcastReceiver() {
-        public void onReceive(Context c, Intent i) { halt(); }
+        public void onReceive(Context c, Intent i) { pauseRequested=true; invalidateControl(); update("Available when unlocked"); }
     };
     public IBinder onBind(Intent i) { return null; }
     public void onCreate() {
@@ -35,7 +38,17 @@ public class RelayService extends Service {
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,RelayService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this,"relay").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Palm Relay").setContentText(s).setContentIntent(open).addAction(android.R.drawable.ic_menu_close_clear_cancel,"Stop",stop).setOngoing(true).setVisibility(Notification.VISIBILITY_PRIVATE).build();
     }
-    void update(String s) { state=s; if(running) getSystemService(NotificationManager.class).notify(17,notice(s)); }
+    void update(String s) { if(s.equals(state))return; state=s; if(running) getSystemService(NotificationManager.class).notify(17,notice(s)); }
+    boolean unlocked(){return getSystemService(PowerManager.class).isInteractive()&&!getSystemService(KeyguardManager.class).isDeviceLocked();}
+    private void invalidateControl(){
+        generation.incrementAndGet();connected=false;task=null;
+        if(Looper.myLooper()==Looper.getMainLooper()){if(AppControlService.instance!=null)AppControlService.instance.disarm();}
+        else ui.post(()->{if(AppControlService.instance!=null)AppControlService.instance.disarm();});
+    }
+    private void closeSession(){
+        String prior=session;session=null;
+        if(prior!=null)try{call("/phone/stop",new JSONObject().put("session",prior));}catch(Exception ignored){}
+    }
     public int onStartCommand(Intent i,int f,int id) {
         if(i==null || "STOP".equals(i.getAction())) { halt(); return START_NOT_STICKY; }
         if(running) return START_NOT_STICKY;
@@ -44,15 +57,29 @@ public class RelayService extends Service {
         startForeground(17,notice("Connecting"));
         worker.scheduleWithFixedDelay(()->{
             if(!running)return;
-            if(SystemClock.elapsedRealtime()>=deadline){ui.post(this::halt);return;}
-            try {
-                if(session==null) session=call("/phone/begin",new JSONObject()).getString("session");
-                JSONObject b=credentials();
-                JSONObject incoming=call("/phone/poll",b).optJSONObject("task");
-                if(!running)return;
-                task=incoming; connected=true;
-                update(task==null?"Connected — waiting for a request":"Request waiting — tap to review");
-            } catch(Exception e) { task=null; lastMessage=connected?"Connection lost. Tap Connect to try again.":"Could not connect. Make sure your pairing code was registered, then try again."; update("Connection lost — reconnect in Palm Relay"); ui.post(this::halt); }
+            if(pauseRequested||!unlocked()){
+                boolean mustReset=pauseRequested||session!=null||connected;
+                pauseRequested=false;if(mustReset){invalidateControl();closeSession();}
+                if(!unlocked()){update("Available when unlocked");return;}
+            }
+            if(session!=null&&SystemClock.elapsedRealtime()>=deadline){invalidateControl();closeSession();}
+            try{
+                long epoch=generation.get();
+                if(session==null){
+                    session=call("/phone/begin",new JSONObject()).getString("session");
+                    deadline=SystemClock.elapsedRealtime()+1800000;
+                }
+                if(!running||pauseRequested||!unlocked()||epoch!=generation.get()){closeSession();return;}
+                JSONObject incoming=call("/phone/poll",credentials()).optJSONObject("task");
+                if(!running||pauseRequested||!unlocked()||epoch!=generation.get()){closeSession();return;}
+                task=incoming;connected=true;
+                update(task==null?"Available — waiting for AI requests":"Request waiting — tap to review");
+            }catch(Exception e){
+                boolean hadSession=session!=null||connected;
+                invalidateControl();closeSession();
+                if(!hadSession){lastMessage="Could not connect. Confirm your pairing code in ChatGPT, then try again.";ui.post(this::halt);}
+                else{lastMessage="Connection interrupted; reconnecting.";update("Reconnecting — access stopped");}
+            }
         },0,3,TimeUnit.SECONDS);
         return START_NOT_STICKY;
     }
@@ -75,35 +102,40 @@ public class RelayService extends Service {
     }
     interface Claim { void done(boolean ok); }
     void decide(JSONObject displayed,boolean approve,Claim result) {
-        if(!running){result.done(false);return;}
+        if(!running||!connected||!unlocked()){result.done(false);return;}
+        long epoch=generation.get();
         worker.execute(()->{
             boolean ok=false;
             try {
-                if(running && task!=null && task.toString().equals(displayed.toString())) {
+                if(running && connected && unlocked() && epoch==generation.get() && task!=null && task.toString().equals(displayed.toString())) {
                     JSONObject reply=call(approve?"/phone/claim":"/phone/decline",credentials().put("id",displayed.getString("id")));
-                    ok=running && reply.getString("state").equals(approve?"claimed":"declined")
+                    ok=running && connected && unlocked() && epoch==generation.get() && reply.getString("state").equals(approve?"claimed":"declined")
                         && reply.getString("id").equals(displayed.getString("id"))
                         && reply.getString("action").equals(displayed.getString("action"))
-                        && reply.getString("value").equals(displayed.getString("value"));
+                        && reply.getString("value").equals(displayed.getString("value"))
+                        && reply.optString("plugin_id").equals(displayed.optString("plugin_id"));
                     task=null;
                 }
             } catch(Exception ignored){}
-            boolean accepted=ok; ui.post(()->result.done(accepted && running));
+            boolean accepted=ok; ui.post(()->result.done(accepted && running && connected && unlocked() && epoch==generation.get()));
         });
     }
     void result(String id,boolean launched) {
-        if(!running)return;
-        worker.execute(()->{try{call("/phone/result",credentials().put("id",id).put("state",launched?"launched":"failed"));}catch(Exception ignored){}});
+        if(!running||!connected||!unlocked())return;
+        long epoch=generation.get();
+        worker.execute(()->{try{if(epoch!=generation.get()||!unlocked())return;call("/phone/result",credentials().put("id",id).put("state",launched?"launched":"failed"));}catch(Exception ignored){}});
     }
     void screenResult(String id,String jpeg) {
-        if(!running)return;
-        worker.execute(()->{try{call("/phone/screen_result",credentials().put("id",id).put("image",jpeg));}catch(Exception ignored){}});
+        if(!running||!connected||!unlocked())return;
+        long epoch=generation.get();
+        worker.execute(()->{try{if(epoch!=generation.get()||!unlocked())return;call("/phone/screen_result",credentials().put("id",id).put("image",jpeg));}catch(Exception ignored){}});
     }
     void halt() {
+        getSharedPreferences("availability",MODE_PRIVATE).edit().putBoolean("enabled",false).apply();
         if(!running){stopSelf();return;}
-        running=false; connected=false; task=null; current=null;
+        running=false; invalidateControl(); current=null;
         if(AppControlService.instance!=null)AppControlService.instance.disarm();
-        try {worker.execute(()->{try{if(session!=null)call("/phone/stop",credentials());}catch(Exception ignored){}});}catch(Exception ignored){}
+        try {worker.execute(this::closeSession);}catch(Exception ignored){}
         stopForeground(true); stopSelf();
     }
     public void onDestroy() {
