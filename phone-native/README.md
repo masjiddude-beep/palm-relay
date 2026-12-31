@@ -75,3 +75,7 @@ The cloud control migration is deployed and the live transactional test verified
 ### Alpha 4 build notes
 
 The private Android 12 test build deliberately targets API 32 and is not intended for Google Play. The CI lint exception covers only the Play target-SDK publishing rule. All other lint checks remain active. Android 12 cloud and device-transfer backup are explicitly disabled. The test debug signing key is not a permanent release key, so a stable signed upgrade channel is still required before production use.
+
+## Private plugin gateway
+
+The cloud-only MCP gateway is deployed at `https://vvdwroqnbooerydaffet.supabase.co/functions/v1/palm-mcp/mcp`. Separate 256-bit bearer keys have basic, control or updates scopes, per-task ownership, expiry and revocation. See `plugins/README.md`. Apply `supabase/plugins.sql` and `supabase/phone_safe_cleanup.sql` after the original migrations. Verified using local protocol tests, rollback database tests, and a live HTTPS synthetic phone handshake, approved request, result and stop. Actual S10e testing remains pending.

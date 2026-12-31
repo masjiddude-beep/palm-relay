@@ -1,0 +1,8 @@
+{
+  "$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name":"palm-relay",
+  "version":"1.0.0",
+  "description":"Private, approval-based Android tools for the phone owner.",
+  "repository":"https://github.com/masjiddude-beep/palm-relay",
+  "extensions":{"com.openai":{"interface":{"displayName":"Palm Relay","shortDescription":"Request actions on your Android phone","longDescription":"Connect to your personal Palm Relay. Every proposed action requires local phone approval.","category":"Productivity","capabilities":["Read","Write"],"brandColor":"#2563EB"}}}
+}

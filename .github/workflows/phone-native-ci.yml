@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node --test phone-native/supabase/test_edge.mjs
+      - run: node --test phone-native/supabase/test_edge.mjs phone-native/supabase/test_plugin.mjs
   android-build:
     runs-on: ubuntu-latest
     steps:
