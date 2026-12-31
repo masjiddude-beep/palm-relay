@@ -125,10 +125,17 @@ public class RelayService extends Service {
         long epoch=generation.get();
         worker.execute(()->{try{if(epoch!=generation.get()||!unlocked())return;call("/phone/result",credentials().put("id",id).put("state",launched?"launched":"failed"));}catch(Exception ignored){}});
     }
-    void screenResult(String id,String jpeg) {
+    void failure(String id,String reason) {
         if(!running||!connected||!unlocked())return;
         long epoch=generation.get();
-        worker.execute(()->{try{if(epoch!=generation.get()||!unlocked())return;call("/phone/screen_result",credentials().put("id",id).put("image",jpeg));}catch(Exception ignored){}});
+        worker.execute(()->{try{if(epoch!=generation.get()||!unlocked())return;call("/phone/failure",credentials().put("id",id).put("reason",reason));}
+            catch(Exception ignored){if(epoch==generation.get()&&unlocked())try{call("/phone/result",credentials().put("id",id).put("state","failed"));}catch(Exception unused){}}});
+    }
+    void screenResult(String id,String jpeg,String pkg) {
+        if(!running||!connected||!unlocked())return;
+        long epoch=generation.get();
+        worker.execute(()->{try{if(epoch!=generation.get()||!unlocked())return;call("/phone/screen_result",credentials().put("id",id).put("image",jpeg).put("package",pkg));}
+            catch(Exception ignored){if(epoch==generation.get()&&unlocked())try{call("/phone/failure",credentials().put("id",id).put("reason","upload_failed"));}catch(Exception unused){}}});
     }
     void halt() {
         getSharedPreferences("availability",MODE_PRIVATE).edit().putBoolean("enabled",false).apply();

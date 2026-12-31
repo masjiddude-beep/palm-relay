@@ -28,3 +28,14 @@ test('screen result rejects malformed image and excessive body',async()=>{
  assert.equal((await handler(make('screen_result',{session:id,id,image:'not base64!'}))).status,400);
  assert.equal((await handler(make('screen_result',{session:id,id,image:'A'.repeat(150000)}))).status,413);
 });
+
+test('v2 screenshot identifies actual app and failure has a whitelisted code',async()=>{
+ const id="12345678-1234-1234-1234-123456789abc";
+ assert.equal((await handler(make('screen_result',{session:id,id,image:'/9j/2Q==',package:'com.example.app'}))).status,200);
+ assert.ok(calls.at(-1).url.endsWith('/rpc/palm_screen_result_v2'));
+ assert.equal(JSON.parse(calls.at(-1).opts.body).p_package,'com.example.app');
+ assert.equal((await handler(make('screen_result',{session:id,id,image:'/9j/2Q==',package:'current'}))).status,400);
+ assert.equal((await handler(make('failure',{session:id,id,reason:'capture_android_error'}))).status,200);
+ assert.equal(JSON.parse(calls.at(-1).opts.body).p_state,'capture_android_error');
+ assert.equal((await handler(make('failure',{session:id,id,reason:'arbitrary'}))).status,400);
+});

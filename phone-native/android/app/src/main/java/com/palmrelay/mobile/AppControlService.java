@@ -2,6 +2,8 @@ package com.palmrelay.mobile;
 import android.accessibilityservice.*;
 import android.app.KeyguardManager;
 import android.content.Intent;
+import android.net.Uri;
+import java.net.URI;
 import java.io.ByteArrayOutputStream;
 import android.graphics.*;
 import android.os.*;
@@ -11,7 +13,7 @@ import android.widget.*;
 import org.json.*;
 import java.util.*;
 
-// Only operates in an explicitly accepted app and task grant; other actions need
+// Operates in a locally accepted app or phone-wide task grant; other actions need
 // visible local approval. No background recording, global actions or password input.
 public final class AppControlService extends AccessibilityService {
     static volatile AppControlService instance;
@@ -25,6 +27,7 @@ public final class AppControlService extends AccessibilityService {
     private Button yes,no;
     private JSONObject proposed;
     private boolean busy;
+    private long consentRevision;
     final Runnable tick=new Runnable(){public void run(){refresh();ui.postDelayed(this,500);}};
     static boolean isControl(String a){return Arrays.asList("screen","tap","swipe","type_text").contains(a);}
     static boolean allowedPackage(String p){
@@ -32,7 +35,8 @@ public final class AppControlService extends AccessibilityService {
         String low=p.toLowerCase(Locale.ROOT);
         // Fail closed on system surfaces and obvious sensitive categories. Owner
         // still chooses an app; package naming alone cannot identify sensitive screens.
-        return !low.startsWith("com.android.")&&!low.startsWith("android.")&&!low.startsWith("com.google.android.permission")&&!low.startsWith("com.samsung.android.")&&!low.startsWith("com.sec.android.")&&!low.startsWith("com.palmrelay.")&&!low.contains("bank")&&!low.contains("wallet")&&!low.contains("password")&&!low.contains("authenticator")&&!low.contains("settings")&&!low.contains("packageinstaller")&&!low.contains("systemui")&&!low.contains("launcher");
+        if(low.equals("com.android.chrome")||low.equals("com.sec.android.app.sbrowser"))return true;
+        return !low.startsWith("com.android.")&&!low.startsWith("android.")&&!low.startsWith("com.google.android.permission")&&!low.startsWith("com.google.android.gms")&&!low.startsWith("com.samsung.android.")&&!low.startsWith("com.sec.android.")&&!low.startsWith("com.palmrelay.")&&!low.contains("bank")&&!low.contains("wallet")&&!low.contains("password")&&!low.contains("authenticator")&&!low.contains("settings")&&!low.contains("packageinstaller")&&!low.contains("systemui")&&!low.contains("launcher");
     }
     @Override protected void onServiceConnected(){instance=this;wm=getSystemService(WindowManager.class);ui.post(tick);}
     boolean arm(String p){
@@ -42,19 +46,34 @@ public final class AppControlService extends AccessibilityService {
     private String owner(JSONObject task){return task.isNull("plugin_id")?"owner":task.optString("plugin_id");}
     private boolean grantMatches(RelayService relay,JSONObject task){
         if(grant==null||!ready(relay))return false;
-        try{return grant.allows(owner(task),new JSONObject(task.getString("value")).getString("package"),relay.generation.get(),SystemClock.elapsedRealtime());}catch(Exception e){return false;}
+        try{
+            String pkg=new JSONObject(task.getString("value")).getString("package");
+            if("current".equals(pkg)&&"screen".equals(task.optString("action"))){if(!grant.phoneWide())return false;pkg=target;}
+            return allowedPackage(pkg)&&grant.allows(owner(task),pkg,relay.generation.get(),SystemClock.elapsedRealtime());
+        }catch(Exception e){return false;}
     }
     private boolean ready(RelayService relay){return relay!=null&&relay.running&&relay.connected&&relay.unlocked();}
     private String appName(String pkg){try{return getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg,0)).toString();}catch(Exception e){return pkg;}}
     private JSONObject assistance(JSONObject t){
-        try{if(t==null||!"assist_session".equals(t.optString("action")))return null;
-            JSONObject spec=new JSONObject(t.getString("value"));String pkg=spec.getString("package"),purpose=spec.getString("purpose");
-            if(!allowedPackage(pkg)||purpose.trim().isEmpty()||purpose.length()>160||getPackageManager().getLaunchIntentForPackage(pkg)==null)return null;
+        try{if(t==null||!isInvitation(t.optString("action")))return null;
+            JSONObject spec=new JSONObject(t.getString("value"));String purpose=spec.getString("purpose");
+            if(purpose.trim().isEmpty()||purpose.length()>160)return null;
+            if("assist_phone".equals(t.optString("action")))return spec;
+            String pkg=spec.getString("package");
+            if(!allowedPackage(pkg)||getPackageManager().getLaunchIntentForPackage(pkg)==null)return null;
             return spec;
         }catch(Exception e){return null;}
     }
-    String armedPackage(){return target!=null&&SystemClock.elapsedRealtime()<expires?target:null;}
-    void disarm(){target=null;grant=null;expires=0;proposed=null;hide();}
+    static boolean isInvitation(String a){return "assist_session".equals(a)||"assist_phone".equals(a);}
+    String armedPackage(){return grant!=null&&grant.phoneWide()&&SystemClock.elapsedRealtime()<expires?"Phone":target!=null&&SystemClock.elapsedRealtime()<expires?target:null;}
+    private boolean phoneGrant(RelayService r,JSONObject t){return grant!=null&&grant.phoneWide()&&ready(r)&&grant.activeFor(owner(t),r.generation.get(),SystemClock.elapsedRealtime());}
+    private void refreshForeground(){
+        if(grant==null||!grant.phoneWide())return;
+        AccessibilityNodeInfo root=getRootInActiveWindow();String pkg=null;
+        if(root!=null)try{CharSequence name=root.getPackageName();if(name!=null&&allowedPackage(name.toString()))pkg=name.toString();}finally{root.recycle();}
+        target=pkg;
+    }
+    void disarm(){consentRevision++;target=null;grant=null;expires=0;proposed=null;hide();}
     private boolean safe(){
         RelayService relay=RelayService.current;
         if(target==null||!ready(relay)||armedGeneration!=relay.generation.get()||SystemClock.elapsedRealtime()>=expires)return false;
@@ -64,7 +83,7 @@ public final class AppControlService extends AccessibilityService {
             if(!target.contentEquals(root.getPackageName())||root.isPassword()||containsPassword(root,0,new int[]{0}))return false;
             // No other interactive application/system window may cover the target.
             for(AccessibilityWindowInfo w:getWindows()){
-                if(w.getType()==AccessibilityWindowInfo.TYPE_INPUT_METHOD||w.getType()==AccessibilityWindowInfo.TYPE_SYSTEM){
+                if(w.getType()==AccessibilityWindowInfo.TYPE_SYSTEM){
                     if(w.isActive()||w.isFocused())return false;
                 }
                 if(w.getType()==AccessibilityWindowInfo.TYPE_APPLICATION && (w.isActive()||w.isFocused())){
@@ -84,20 +103,37 @@ public final class AppControlService extends AccessibilityService {
     private void refresh(){
         RelayService relay=RelayService.current;
         if(!ready(relay)){disarm();return;}
-        if(target!=null&&(armedGeneration!=relay.generation.get()||SystemClock.elapsedRealtime()>=expires)){disarm();}
+        if((target!=null||grant!=null)&&(armedGeneration!=relay.generation.get()||SystemClock.elapsedRealtime()>=expires)){disarm();}
         if(busy)return;
         JSONObject t=relay.task;
         JSONObject invitation=assistance(t);
-        if(t!=null&&"assist_session".equals(t.optString("action"))&&invitation==null){busy=true;relay.decide(t,false,ok->busy=false);return;}
+        if(t!=null&&isInvitation(t.optString("action"))&&invitation==null){busy=true;relay.decide(t,false,ok->busy=false);return;}
         if(invitation!=null){
             proposed=t;if(overlay==null)show();if(overlay==null)return;
             String pkg=invitation.optString("package"),who=t.optString("requested_by","Your AI");
-            prompt.setText(who+" requests access to "+appName(pkg)+"\nTask: "+invitation.optString("purpose")+"\nAllow screen sharing and routine interaction for 5 minutes? You can stop anytime.");
+            boolean entire="assist_phone".equals(t.optString("action"));
+            prompt.setText(who+" requests access to "+(entire?"your phone":appName(pkg))+"\nTask: "+invitation.optString("purpose")+"\nAllow "+(entire?"switching between permitted apps, viewing and routine interaction":"app viewing and routine interaction")+" for 5 minutes? Android confirmations still apply. Stop anytime.");
             yes.setText("Allow");yes.setVisibility(View.VISIBLE);no.setVisibility(View.VISIBLE);return;
         }
-        if(target==null||!safe()){hide();return;}
+        refreshForeground();
+        if(t!=null&&phoneGrant(relay,t)&&("open_app".equals(t.optString("action"))||"open_url".equals(t.optString("action")))){
+            launchDuringGrant(relay,t);return;
+        }
+        if(target==null||!safe()){
+            if(t!=null&&phoneGrant(relay,t)&&isControl(t.optString("action"))){
+                failDuringGrant(relay,t,"protected_or_unavailable_window");return;
+            }
+            if(grant!=null&&grant.phoneWide()){
+                proposed=null;if(overlay==null)show();if(overlay!=null){prompt.setText("Palm Relay • phone access paused on this screen");yes.setVisibility(View.GONE);no.setVisibility(View.GONE);}
+            }else hide();
+            return;
+        }
         if(t!=null&&isControl(t.optString("action"))){
-            try{JSONObject spec=new JSONObject(t.optString("value"));if(!target.equals(spec.optString("package")))t=null;}catch(Exception e){t=null;}
+            try{JSONObject spec=new JSONObject(t.optString("value"));String requested=spec.optString("package");
+                if(!target.equals(requested)&&!("screen".equals(t.optString("action"))&&"current".equals(requested)&&phoneGrant(relay,t))){
+                    if(phoneGrant(relay,t)){failDuringGrant(relay,t,"window_changed");return;}t=null;
+                }
+            }catch(Exception e){t=null;}
         }else t=null;
         proposed=t;
         if(t!=null&&grantMatches(relay,t)&&routine(relay,t)){
@@ -105,7 +141,7 @@ public final class AppControlService extends AccessibilityService {
             submit(relay,t,true,true);return;
         }
         if(overlay==null)show();if(overlay==null)return;
-        prompt.setText(t==null?"Palm Relay active • "+appName(target):"Review "+t.optString("action")+"\n"+t.optString("value"));
+        prompt.setText(t==null?(grant!=null&&grant.phoneWide()?"Palm Relay • phone access active":"Palm Relay active")+" • "+appName(target):"Review "+t.optString("action")+"\n"+t.optString("value"));
         yes.setText("Approve");yes.setVisibility(t==null?View.GONE:View.VISIBLE);no.setVisibility(t==null?View.GONE:View.VISIBLE);
     }
     private boolean routine(RelayService relay,JSONObject task){
@@ -159,16 +195,24 @@ public final class AppControlService extends AccessibilityService {
         if(!ready(relay))return;
         JSONObject invite=assistance(task);
         if(invite!=null){
+            long revision=consentRevision;
             busy=true;relay.decide(task,approved,ok->{
                 busy=false;if(!ok||!approved)return;
+                if(consentRevision!=revision){relay.failure(task.optString("id"),"window_changed");return;}
                 String pkg=invite.optString("package");
                 boolean launched=false;
                 try{
-                    if(!ready(relay)||!arm(pkg))throw new SecurityException();
-                    grant=new SessionGrant(owner(task),pkg,armedGeneration,expires);
-                    Intent i=getPackageManager().getLaunchIntentForPackage(pkg);
-                    if(i==null)throw new SecurityException();
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);launched=true;
+                    if(!ready(relay))throw new SecurityException();
+                    if("assist_phone".equals(task.optString("action"))){
+                        disarm();armedGeneration=relay.generation.get();expires=SystemClock.elapsedRealtime()+300000;
+                        grant=new SessionGrant(owner(task),"*",armedGeneration,expires);refreshForeground();launched=true;
+                    }else{
+                        if(!arm(pkg))throw new SecurityException();
+                        grant=new SessionGrant(owner(task),pkg,armedGeneration,expires);
+                        Intent i=getPackageManager().getLaunchIntentForPackage(pkg);
+                        if(i==null)throw new SecurityException();
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);launched=true;
+                    }
                 }catch(Exception e){disarm();}
                 relay.result(task.optString("id"),launched);
             });
@@ -177,12 +221,33 @@ public final class AppControlService extends AccessibilityService {
         if(!safe())return;
         submit(relay,task,approved,false);
     }
+    private void launchDuringGrant(RelayService relay,JSONObject task){
+        if(busy)return;busy=true;
+        relay.decide(task,true,ok->{
+            boolean started=false;
+            try{
+                if(!ok||!phoneGrant(relay,task))return;
+                String a=task.getString("action"),v=task.getString("value");Intent i;
+                if("open_app".equals(a)){if(!allowedPackage(v))throw new SecurityException();i=getPackageManager().getLaunchIntentForPackage(v);if(i==null)throw new SecurityException();}
+                else if("open_url".equals(a)){
+                    URI u=new URI(v);if(!"https".equals(u.getScheme())||u.getHost()==null||u.getUserInfo()!=null||v.contains("\\"))throw new SecurityException();
+                    i=new Intent(Intent.ACTION_VIEW,Uri.parse(v)).addCategory(Intent.CATEGORY_BROWSABLE);
+                }else throw new SecurityException();
+                hide();i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);started=true;
+            }catch(Exception e){}
+            finally{if(ok)relay.result(task.optString("id"),started);busy=false;}
+        });
+    }
+    private void failDuringGrant(RelayService relay,JSONObject task,String reason){
+        if(busy)return;busy=true;
+        relay.decide(task,true,ok->{if(ok)relay.failure(task.optString("id"),reason);busy=false;});
+    }
     private void submit(RelayService relay,JSONObject task,boolean approved,boolean automatic){
         if(busy)return;
         busy=true;relay.decide(task,approved,ok->{
             if(!ok||!approved){busy=false;return;}
-            if(automatic&&(!grantMatches(relay,task)||!safe())){relay.result(task.optString("id"),false);busy=false;return;}
-            hide();ui.postDelayed(()->execute(relay,task,automatic),300);
+            if(automatic&&(!grantMatches(relay,task)||!safe())){relay.failure(task.optString("id"),"protected_or_unavailable_window");busy=false;return;}
+            hide();ui.postDelayed(()->execute(relay,task,automatic),500);
         });
     }
     private void execute(RelayService relay,JSONObject task,boolean automatic){
@@ -190,8 +255,8 @@ public final class AppControlService extends AccessibilityService {
         try{
             if(RelayService.current!=relay||!safe()||(automatic&&(!grantMatches(relay,task)||!routine(relay,task))))throw new SecurityException();
             JSONObject spec=new JSONObject(task.getString("value"));
-            if(!target.equals(spec.getString("package")))throw new SecurityException();
-            String action=task.getString("action");
+            String action=task.getString("action"),pkg=spec.getString("package");
+            if(!target.equals(pkg)&&!("screen".equals(action)&&"current".equals(pkg)&&phoneGrant(relay,task)))throw new SecurityException();
             if("screen".equals(action)){
                 if(Build.VERSION.SDK_INT<30)throw new SecurityException();
                 captureScreen(relay,task,automatic);
@@ -220,7 +285,7 @@ public final class AppControlService extends AccessibilityService {
                 public void onCancelled(GestureDescription g){relay.result(id,false);busy=false;}
             },ui);
             if(!sent){relay.result(id,false);busy=false;}
-        }catch(Exception e){relay.result(id,false);busy=false;}
+        }catch(Exception e){relay.failure(id,"action_rejected");busy=false;}
     }
     // Called only after the SDK_INT >= 30 guard in execute().
     @android.annotation.TargetApi(30)
@@ -240,10 +305,10 @@ public final class AppControlService extends AccessibilityService {
                                 ScreenReviewActivity.offer(copy,relay,id,target);
                                 startActivity(new Intent(AppControlService.this,ScreenReviewActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                             }
-                        }catch(Exception e){relay.result(id,false);}
+                        }catch(Exception e){relay.failure(id,"capture_mask_failed");}
                         finally{r.getHardwareBuffer().close();busy=false;}
                     }
-                    public void onFailure(int err){relay.result(id,false);busy=false;}
+                    public void onFailure(int err){relay.failure(id,"capture_android_error");busy=false;}
                 });
     }
     private void shareApprovedScreen(Bitmap bitmap,RelayService relay,JSONObject task) throws Exception{
@@ -252,23 +317,31 @@ public final class AppControlService extends AccessibilityService {
         AccessibilityNodeInfo root=getRootInActiveWindow();if(root==null)throw new SecurityException();
         Rect bounds=new Rect();try{root.getBoundsInScreen(bounds);}finally{root.recycle();}
         if(!bounds.intersect(0,0,bitmap.getWidth(),bitmap.getHeight()))throw new SecurityException();
+        // Android's navigation/status/IME/overlay windows often intersect the
+        // app bounds even on an ordinary screen. Mask them instead of aborting.
+        List<Rect> masks=new ArrayList<>();boolean foundTarget=false;
         for(AccessibilityWindowInfo w:getWindows()){
             Rect wr=new Rect();w.getBoundsInScreen(wr);
-            if(!Rect.intersects(wr,bounds))continue;
+            if(!wr.intersect(bounds))continue;
+            boolean same=false;
             if(w.getType()==AccessibilityWindowInfo.TYPE_APPLICATION){
                 AccessibilityNodeInfo n=w.getRoot();
-                try{if(n==null||!target.contentEquals(n.getPackageName()))throw new SecurityException();}finally{if(n!=null)n.recycle();}
-            }else throw new SecurityException();
+                try{same=n!=null&&target.contentEquals(n.getPackageName());}finally{if(n!=null)n.recycle();}
+            }
+            if(same){foundTarget=true;}else masks.add(wr);
         }
+        if(!foundTarget)throw new SecurityException();
         Bitmap masked=Bitmap.createBitmap(bitmap.getWidth(),bitmap.getHeight(),Bitmap.Config.ARGB_8888);
         try{
             Canvas c=new Canvas(masked);c.drawColor(Color.BLACK);c.drawBitmap(bitmap,bounds,bounds,null);
+            Paint black=new Paint();black.setColor(Color.BLACK);
+            for(Rect rect:masks)c.drawRect(rect,black);
             float ratio=Math.min(1f,720f/Math.max(masked.getWidth(),masked.getHeight()));
             Bitmap scaled=Bitmap.createScaledBitmap(masked,Math.max(1,(int)(masked.getWidth()*ratio)),Math.max(1,(int)(masked.getHeight()*ratio)),true);
             ByteArrayOutputStream out=new ByteArrayOutputStream();
             try{for(int q=75;q>=25;q-=10){out.reset();scaled.compress(Bitmap.CompressFormat.JPEG,q,out);if(out.size()<=95000)break;}}finally{if(scaled!=masked)scaled.recycle();}
             if(out.size()>95000||!safe()||!grantMatches(relay,task))throw new SecurityException();
-            relay.screenResult(task.optString("id"),android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP));
+            relay.screenResult(task.optString("id"),android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP),target);
         }finally{masked.recycle();}
     }
     // Do not let a normalized gesture cross a split screen, overlay or other window.

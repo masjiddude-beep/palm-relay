@@ -28,3 +28,20 @@ test('assistance requires explicit app and task purpose and control scope',async
  assert.equal(ok.structuredContent.requires_phone_approval,true);assert.equal(calls.at(-1).p_action,'assist_session');
  assert.equal(JSON.parse(calls.at(-1).p_value).package,'com.example.app');
 });
+
+test('phone-wide request and current-screen discovery stay in control scope',async()=>{
+ auth={scope:'basic'};
+ let r=await parsed(await handler(req('tools/list')));
+ assert.ok(!r.tools.some(t=>t.name==='request_phone_assistance'||t.name==='request_current_screen'));
+ auth={scope:'control'};result={id:uuid,state:'pending',requires_phone_approval:true};
+ assert.equal((await (await invoke('request_phone_assistance',{})).json()).error.code,-32602);
+ await invoke('request_phone_assistance',{purpose:'Find my APK and open it'});
+ assert.equal(calls.at(-1).p_action,'assist_phone');
+ assert.deepEqual(JSON.parse(calls.at(-1).p_value),{purpose:'Find my APK and open it'});
+ await invoke('request_current_screen');
+ assert.equal(calls.at(-1).p_action,'screen');
+ assert.deepEqual(JSON.parse(calls.at(-1).p_value),{package:'current'});
+ result={image:'/9j/2Q==',package:'com.example.app'};
+ r=await parsed(await invoke('read_screen',{id:uuid}));
+ assert.equal(JSON.parse(r.content[1].text).package,'com.example.app');
+});

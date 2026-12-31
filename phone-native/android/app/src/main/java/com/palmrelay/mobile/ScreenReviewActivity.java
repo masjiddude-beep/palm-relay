@@ -19,13 +19,13 @@ public final class ScreenReviewActivity extends Activity {
     }
     private Bitmap image;
     private RelayService relay;
-    private String id;
+    private String id,pkg;
     private long expires;
     private boolean sent;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         synchronized(ScreenReviewActivity.class){
-            image=pending;pending=null;relay=service;service=null;id=taskId;expires=deadline;
+            image=pending;pending=null;relay=service;service=null;id=taskId;pkg=target;expires=deadline;
         }
         if(image==null||relay==null||RelayService.current!=relay||SystemClock.elapsedRealtime()>=expires){finish();return;}
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);setContentView(root);
@@ -42,7 +42,7 @@ public final class ScreenReviewActivity extends Activity {
                 for(int q=75;q>=25;q-=10){out.reset();scaled.compress(Bitmap.CompressFormat.JPEG,q,out);if(out.size()<=95000)break;}
                 if(scaled!=image)scaled.recycle();
                 if(out.size()>95000)throw new Exception();
-                sent=true;relay.screenResult(id,Base64.encodeToString(out.toByteArray(),Base64.NO_WRAP));finish();
+                sent=true;relay.screenResult(id,Base64.encodeToString(out.toByteArray(),Base64.NO_WRAP),pkg);finish();
             }catch(Exception e){finish();}
         });
         new Handler(Looper.getMainLooper()).postDelayed(()->{if(!sent)finish();},Math.max(0,expires-SystemClock.elapsedRealtime()));

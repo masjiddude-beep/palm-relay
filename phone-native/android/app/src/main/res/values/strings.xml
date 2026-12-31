@@ -1,3 +1,3 @@
 <resources>
-  <string name="accessibility_explanation">Palm Relay shows AI access requests. Only after you allow a specific app and task, it can share that app’s visible screen and perform routine approved-session interactions. Stop at any time. Access ends on lock, disconnect, or expiry. Do not approve sensitive apps.</string>
+  <string name="accessibility_explanation">Palm Relay shows AI access requests. Only after you approve an AI task, it can share permitted apps’ visible screens, switch between apps and perform routine approved-session interactions. Protected screens are excluded. Stop at any time. Access ends on lock, disconnect, or expiry. Do not approve sensitive apps.</string>
 </resources>

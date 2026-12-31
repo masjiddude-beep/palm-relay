@@ -141,7 +141,7 @@ public class MainActivity extends Activity {
         }).setNegativeButton("Close",null).show();
     }
     private void enableControl(){
-        new AlertDialog.Builder(this).setTitle("Allow app control").setMessage("Android requires a one-time permission to show access requests and interact with approved apps. No screen access until you allow a specific AI task. You can stop or revoke access at any time.")
+        new AlertDialog.Builder(this).setTitle("Enable AI access").setMessage("Android requires a one-time permission to show access requests and interact with permitted apps. No screen access until you allow a specific AI task. You can stop or revoke access at any time.")
           .setPositiveButton("Open Android settings",(d,w)->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))).setNegativeButton("Not now",null).show();
     }
     private String friendlyAction(String a){
@@ -150,6 +150,7 @@ public class MainActivity extends Activity {
             case "open_app":return "Open app";
             case "share_text":return "Share text";
             case "update_app":return "Update app";
+            case "assist_phone":
             case "assist_session":return "AI requests access";
             case "screen":return "Share screenshot";
             case "tap":return "Tap";
@@ -180,7 +181,7 @@ public class MainActivity extends Activity {
         primary.setEnabled(!starting);
         show(copyAgain,hasCode&&!active&&!starting&&!connectedBefore);
         JSONObject pending=ready?s.task:null;
-        boolean invitation=pending!=null&&"assist_session".equals(pending.optString("action"));
+        boolean invitation=pending!=null&&AppControlService.isInvitation(pending.optString("action"));
         boolean control=pending!=null&&(invitation||AppControlService.isControl(pending.optString("action")));
         shown=control?null:pending;
         show(requestCard,pending!=null&&(!invitation||AppControlService.instance==null));show(requestActions,!control&&pending!=null);
