@@ -1,0 +1,65 @@
+name: Palm Relay Mobile CI
+on:
+  push:
+    branches: [phone-native-alpha]
+  pull_request:
+    paths: ['phone-native/**', '.github/workflows/phone-native-ci.yml']
+permissions:
+  contents: read
+jobs:
+  relay-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cd phone-native/backend && python3 -m unittest -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test phone-native/supabase/test_edge.mjs phone-native/supabase/test_plugin.mjs
+  android-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Provision Android SDK command line tools
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '12266719'
+          packages: 'platform-tools'
+      - name: Install Android API 35 and build tools
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Verify SDK
+        run: |
+          sdkmanager --version
+          test -f "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/platforms/android-35/android.jar"
+          test -x "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/35.0.0/apksigner"
+      - name: Verify local session grant policy
+        run: |
+          mkdir -p /tmp/palm-grant-test
+          javac -d /tmp/palm-grant-test phone-native/android/app/src/main/java/com/palmrelay/mobile/SessionGrant.java phone-native/android/app/src/main/java/com/palmrelay/mobile/TapPolicy.java phone-native/android/tests/SessionGrantTest.java
+          java -cp /tmp/palm-grant-test com.palmrelay.mobile.SessionGrantTest
+          javac -d /tmp/palm-grant-test phone-native/android/app/src/main/java/com/palmrelay/mobile/GesturePathPolicy.java phone-native/android/tests/GesturePathPolicyTest.java
+          java -cp /tmp/palm-grant-test com.palmrelay.mobile.GesturePathPolicyTest
+          javac -d /tmp/palm-grant-test phone-native/android/app/src/main/java/com/palmrelay/mobile/ReleaseUpdatePolicy.java phone-native/android/tests/ReleaseUpdatePolicyTest.java
+          java -cp /tmp/palm-grant-test com.palmrelay.mobile.ReleaseUpdatePolicyTest
+      - name: Compile and lint Android app
+        run: gradle --no-daemon -p phone-native/android assembleDebug lintDebug
+      - name: Report lint findings
+        if: always()
+        run: |
+          report=phone-native/android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+          if [ -f "$report" ]; then cat "$report"; fi
+      - name: Verify signed test APK
+        run: |
+          "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/35.0.0/apksigner" verify --verbose phone-native/android/app/build/outputs/apk/debug/app-debug.apk
+          sha256sum phone-native/android/app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: palm-relay-mobile-debug
+          path: phone-native/android/app/build/outputs/apk/debug/app-debug.apk
