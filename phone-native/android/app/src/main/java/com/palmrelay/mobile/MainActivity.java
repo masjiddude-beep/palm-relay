@@ -19,7 +19,7 @@ public class MainActivity extends Activity {
     private static final int BG=0xfff3f5f9, WHITE=0xffffffff, INK=0xff142337, MUTED=0xff526276,
         BLUE=0xff2155d6, PALE=0xffe8eefc, BORDER=0xffdce3ed, GREEN=0xff166847;
     TextView status, heading, detail, requestTitle, request, controlDetail;
-    Button primary, copyAgain, approve, decline, selectApp, disableControl, settings;
+    Button primary, copyAgain, approve, decline, selectApp, disableControl, settings, mode;
     LinearLayout requestCard, controlCard, requestActions;
     Pairing pairing;
     LinearLayout updateCard; TextView updateLabel;
@@ -79,6 +79,8 @@ public class MainActivity extends Activity {
         gap(main,8);detail=label(main,"Pair once to let your AI request actions.",15,MUTED,false);
         gap(main,20);primary=button(main,"Pair phone",true);primary.setOnClickListener(v->mainAction());
         copyAgain=button(main,"Copy pairing code again",false);((LinearLayout.LayoutParams)copyAgain.getLayoutParams()).topMargin=dp(10);copyAgain.setOnClickListener(v->createPairing());show(copyAgain,false);
+        mode=button(main,"Mode: Approve",false);((LinearLayout.LayoutParams)mode.getLayoutParams()).topMargin=dp(10);
+        mode.setOnClickListener(v->chooseMode());show(mode,false);
 
         gap(root,14);
         requestCard=card(root);requestTitle=label(requestCard,"Request to review",20,INK,true);gap(requestCard,8);
@@ -98,7 +100,7 @@ public class MainActivity extends Activity {
         updateLabel=label(updateCard,"Update available",18,INK,true);gap(updateCard,10);
         Button selfUpdate=button(updateCard,"Update Palm Relay",true);selfUpdate.setOnClickListener(v->openSelfUpdate());
         show(updateCard,false);
-        gap(root,18);label(root,"You approve AI access. Locking your phone or tapping Stop ends screen control.",13,MUTED,false);
+        gap(root,18);label(root,"Locking your phone or tapping Stop ends screen control.",13,MUTED,false);
         updateUi();
         if(hasCode&&RelayService.current==null&&getSharedPreferences("availability",MODE_PRIVATE).getBoolean("enabled",false))
             handler.post(()->{if(resumed&&RelayService.current==null&&!starting)mainAction();});
@@ -137,6 +139,19 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Close",null).show();
         }catch(Exception e){toast("Could not create a pairing code. Reset pairing in Settings and try again.");}
     }
+    private void chooseMode(){
+        AppControlService ac=AppControlService.instance;
+        if(ac==null){enableControl();return;}
+        if(ac.autoModeActive()){
+            ac.disarm();updateUi();toast("Approve Mode restored");return;
+        }
+        new AlertDialog.Builder(this).setTitle("Auto Mode")
+          .setMessage("Allow your next explicitly requested task from a paired AI without a separate access popup. Start the task within five minutes. Routine navigation and downloads are included; protected and Android confirmation screens still need you. Auto Mode ends with the task, on lock, disconnect or Stop.")
+          .setPositiveButton("Enable Auto Mode",(d,w)->{
+              if(ac.armAutoMode()){updateUi();toast("Auto Mode ready for the next task");}
+              else toast("Finish any pending request and connect first.");
+          }).setNegativeButton("Cancel",null).show();
+    }
     private void openSettings(){
         RelayService s=RelayService.current;
         if(s!=null||starting){new AlertDialog.Builder(this).setTitle("Settings").setItems(new String[]{"Check for update","Android permissions"},(d,n)->{if(n==0)checkForUpdate(true);else enableControl();}).setNegativeButton("Close",null).show();return;}
@@ -173,7 +188,10 @@ public class MainActivity extends Activity {
         status.setBackground(shape(ready?0xffdcf5e8:PALE,20,0));status.setTextColor(ready?GREEN:BLUE);
         setText(status,ready?"● Available":active||starting?"● Connecting":"● Disconnected");
         if(ready){
-            setText(heading,"Ready for your AI");setText(detail,"Return to your AI chat. When it requests access, tap Allow on the popup.");
+            setText(heading,"Ready for your AI");AppControlService ac=AppControlService.instance;
+            boolean auto=ac!=null&&ac.autoModeActive();
+            setText(detail,auto?"Auto Mode is on. Return to your AI chat.":"Return to your AI chat. Tap Allow when it requests access.");
+            setText(mode,auto?"Mode: Auto (tap to stop)":"Mode: Approve (tap for Auto)");
             setText(primary,"Go offline");
         }else if(active||starting){
             setText(heading,"Connecting…");setText(detail,"Checking your private connection.");setText(primary,active?"Cancel connection":"Connecting…");
@@ -185,6 +203,7 @@ public class MainActivity extends Activity {
             setText(primary,"Connect");
         }
         primary.setEnabled(!starting);
+        show(mode,ready&&AppControlService.instance!=null);
         show(copyAgain,hasCode&&!active&&!starting&&!connectedBefore);
         JSONObject pending=ready?s.task:null;
         boolean invitation=pending!=null&&AppControlService.isInvitation(pending.optString("action"));

@@ -5,5 +5,5 @@ android {
     // Private sideload test for Android 12; not a Google Play submission.
     // Keep every other lint check active.
     lint { disable 'ExpiredTargetSdkVersion' }
-    defaultConfig { applicationId 'com.palmrelay.mobile'; minSdk 28; targetSdk 32; versionCode 20010; versionName '2.0.0'; resValue 'string', 'default_relay', (project.findProperty('palmRelayEndpoint') ?: 'https://vvdwroqnbooerydaffet.supabase.co/functions/v1/palm-relay') }
+    defaultConfig { applicationId 'com.palmrelay.mobile'; minSdk 28; targetSdk 32; versionCode 20011; versionName '2.1.0'; resValue 'string', 'default_relay', (project.findProperty('palmRelayEndpoint') ?: 'https://vvdwroqnbooerydaffet.supabase.co/functions/v1/palm-relay') }
 }

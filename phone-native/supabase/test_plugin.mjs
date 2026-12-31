@@ -59,3 +59,36 @@ test('finish assistance is control-only and sends original grant id',async()=>{
  assert.equal(r.structuredContent.finished,true);
  assert.equal(calls.at(-1).p_op,'finish');assert.equal(calls.at(-1).p_id,uuid);
 });
+
+test('Turbo tools preserve scope, validate arguments and do not fall back to extra actions',async()=>{
+ auth={scope:'basic'};let r=await parsed(await handler(req('tools/list')));
+ assert.ok(!r.tools.some(t=>t.name==='observe'||t.name==='tap_and_observe'||t.name==='wait_for_task'));
+ auth={scope:'control'};r=await parsed(await handler(req('tools/list')));
+ assert.ok(r.tools.some(t=>t.name==='observe'&&t.annotations.idempotentHint===false));
+ assert.equal((await (await invoke('tap_and_observe',{package:'com.example.app',x:0,y:.5})).json()).error.code,-32602);
+ let trace=[];const prev=globalThis.fetch;
+ globalThis.fetch=async(u,o)=>{const b=JSON.parse(o.body);trace.push(b);return Response.json(b.p_op==='auth'?auth:b.p_op==='request'?{id:uuid,state:'launched'}:b.p_op==='screen'?{image:'/9j/2Q==',package:'com.example.app'}:{id:uuid,state:'launched'});};
+ try{
+  r=await parsed(await invoke('observe'));assert.equal(r.content[0].type,'image');
+  assert.deepEqual(trace.map(b=>b.p_op),['auth','request','screen']);
+  assert.deepEqual(JSON.parse(trace[1].p_value),{package:'current'});
+  trace=[];r=await parsed(await invoke('tap_and_observe',{package:'com.example.app',x:.5,y:.5}));
+  assert.equal(r.content[0].type,'image');
+  assert.deepEqual(trace.map(b=>b.p_op),['auth','request','request','screen']);
+  assert.equal(trace[1].p_action,'tap');assert.equal(trace[2].p_action,'screen');
+ }finally{globalThis.fetch=prev;}
+});
+
+test('a failed action never requests a screenshot or silently retries',async()=>{
+ auth={scope:'control'};let trace=[];const prev=globalThis.fetch;
+ globalThis.fetch=async(u,o)=>{const b=JSON.parse(o.body);trace.push(b);return Response.json(b.p_op==='auth'?auth:{id:uuid,state:'failed'});};
+ try{const r=await parsed(await invoke('tap_and_observe',{package:'com.example.app',x:.5,y:.5}));assert.equal(r.structuredContent.action.state,'failed');assert.equal(trace.length,2);}
+ finally{globalThis.fetch=prev;}
+});
+
+test('pending action returns its existing ID and never starts observation',async()=>{
+ auth={scope:'control'};let trace=[];const prev=globalThis.fetch;
+ globalThis.fetch=async(u,o)=>{const b=JSON.parse(o.body);trace.push(b);return Response.json(b.p_op==='auth'?auth:{id:uuid,state:'pending'});};
+ try{const r=await parsed(await invoke('swipe_and_observe',{package:'com.example.app',x:.5,y:.8,x2:.5,y2:.2}));assert.equal(r.structuredContent.action.id,uuid);assert.equal(r.structuredContent.action.state,'pending');assert.equal(trace.filter(b=>b.p_op==='request').length,1);}
+ finally{globalThis.fetch=prev;}
+});

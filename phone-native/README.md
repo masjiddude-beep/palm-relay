@@ -177,3 +177,26 @@ The owner can explicitly call `palm_private.plugin_extend(id,90)` before an
 active key expires to keep the same API key; revoked, expired or old-device
 registrations cannot be revived. Neither operation is available to MCP plugins.
 See `supabase/test_pairing_migration.sql` for isolated rollback regression tests.
+
+### 2.1.0 — Turbo and Auto Mode
+
+* Approve Mode remains the default. Auto Mode is a local opt-in for the next
+  explicitly requested task; it must start within five minutes and the granted
+  task ends after at most ten minutes, finish, Stop, lock or disconnect. It
+  cannot be armed remotely, does not persist, and returns to Approve Mode.
+* Ordinary downloads are routine actions under the grant. Installer, browser
+  security warnings, credentials, protected screens and consequential controls
+  still require local handling. No root, USB, or permission bypass.
+* Active task polling is now scheduled every 300 ms rather than one second,
+  preserving the existing idle throttle; new commands dispatch immediately.
+  Overlay removal has a short settle delay for automatic actions.
+* The existing MCP address and keys continue to work. New control-scope tools:
+  observe, wait_for_task, tap_and_observe, swipe_and_observe, type_and_observe,
+  open_app_and_observe and open_url_and_observe. These combine authenticated
+  operations and return the actual permitted foreground screen. If a step
+  remains pending, wait on its existing ID, never automatically retry it.
+  The connector retains the existing request limits and task ownership checks.
+* Always finish the original assistance grant after verification of completion
+  or cancellation. No controller may access the phone without a local grant.
+
+Actual end-to-end speed depends on network, AI client, and Android UI latency.

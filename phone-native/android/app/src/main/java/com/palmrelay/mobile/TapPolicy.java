@@ -7,7 +7,7 @@ import java.util.regex.Pattern;
 final class TapPolicy {
     static final int UNKNOWN=0, ROUTINE=1, REVIEW=-1;
     private static final Pattern SENSITIVE=Pattern.compile(
-        "\\b(send|pay|payment|buy|purchase|delete|remove|uninstall|confirm|submit|install|allow|grant|permissions?|authorize|enable|disable|approve|password|transfer|subscribe|publish|post|share|call|clear|reset|order|accept|agree|checkout|credit|bank|refund|continue\\s+with|sign\\s*up|sign\\s*in|log\\s*in|sign\\s*out|log\\s*out|manage\\s+account|security\\s+settings)\\b");
+        "\\b(send|pay|payment|buy|purchase|delete|remove|uninstall|confirm|submit|install|allow|grant|permissions?|authorize|enable|disable|approve|password|transfer|subscribe|publish|post|share|call|clear|reset|order|accept|agree|checkout|credit|bank|refund|download\\s+anyway|keep\\s+anyway|unsafe|harmful|continue\\s+with|sign\\s*up|sign\\s*in|log\\s*in|sign\\s*out|log\\s*out|manage\\s+account|security\\s+settings)\\b");
     private static final Pattern CONFIRMATION=Pattern.compile("^(ok|yes|no|continue|cancel|proceed|done)[.!]?$");
     static int classify(String text,String description){
         int a=classifyOne(text),b=classifyOne(description);

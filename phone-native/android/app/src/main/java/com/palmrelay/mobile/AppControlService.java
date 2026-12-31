@@ -28,8 +28,22 @@ public final class AppControlService extends AccessibilityService {
     private JSONObject proposed;
     private boolean busy;
     private long consentRevision;
+    private final AutoModeLease autoMode=new AutoModeLease();
+    private boolean autoGrant;
     private static final long PHONE_TASK_MS=600000L;
     final Runnable tick=new Runnable(){public void run(){refresh();ui.postDelayed(this,500);}};
+    void newTask(){refresh();}
+    boolean autoModeActive(){
+        RelayService r=RelayService.current;
+        return ready(r)&&(autoGrant&&grant!=null&&SystemClock.elapsedRealtime()<expires||
+            autoMode.active(SystemClock.elapsedRealtime(),r.generation.get(),true));
+    }
+    boolean armAutoMode(){
+        RelayService r=RelayService.current;
+        if(!ready(r)||grant!=null||target!=null||r.task!=null||busy)return false;
+        if(!autoMode.arm(SystemClock.elapsedRealtime(),r.generation.get(),true))return false;
+        r.fastUntil=autoMode.expires();return true;
+    }
     static boolean isControl(String a){return Arrays.asList("screen","tap","swipe","type_text").contains(a);}
     static boolean allowedPackage(String p){
         if(p==null||!p.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+"))return false;
@@ -74,7 +88,7 @@ public final class AppControlService extends AccessibilityService {
         if(root!=null)try{CharSequence name=root.getPackageName();if(name!=null&&allowedPackage(name.toString()))pkg=name.toString();}finally{root.recycle();}
         target=pkg;
     }
-    void disarm(){consentRevision++;target=null;grant=null;expires=0;proposed=null;RelayService r=RelayService.current;if(r!=null)r.fastUntil=0;hide();}
+    void disarm(){consentRevision++;autoMode.clear();autoGrant=false;target=null;grant=null;expires=0;proposed=null;RelayService r=RelayService.current;if(r!=null)r.fastUntil=0;hide();}
     private boolean safe(){
         RelayService relay=RelayService.current;
         if(target==null||!ready(relay)||armedGeneration!=relay.generation.get()||SystemClock.elapsedRealtime()>=expires)return false;
@@ -110,6 +124,9 @@ public final class AppControlService extends AccessibilityService {
         JSONObject invitation=assistance(t);
         if(t!=null&&isInvitation(t.optString("action"))&&invitation==null){busy=true;relay.decide(t,false,ok->busy=false);return;}
         if(invitation!=null){
+            if(grant==null&&target==null&&autoMode.consume(SystemClock.elapsedRealtime(),relay.generation.get(),relay.unlocked(),true)){
+                proposed=t;decideInvitation(relay,t,invitation,true,true);return;
+            }
             proposed=t;if(overlay==null)show();if(overlay==null)return;
             String pkg=invitation.optString("package"),who=t.optString("requested_by","Your AI");
             boolean entire="assist_phone".equals(t.optString("action"));
@@ -121,6 +138,11 @@ public final class AppControlService extends AccessibilityService {
             launchDuringGrant(relay,t);return;
         }
         if(target==null||!safe()){
+            if(grant==null&&autoModeActive()){
+                proposed=null;if(overlay==null)show();
+                if(overlay!=null){prompt.setText("Palm Relay • Auto Mode ready for next task");yes.setVisibility(View.GONE);no.setVisibility(View.GONE);}
+                return;
+            }
             if(t!=null&&phoneGrant(relay,t)&&isControl(t.optString("action"))){
                 failDuringGrant(relay,t,"protected_or_unavailable_window");return;
             }
@@ -142,7 +164,7 @@ public final class AppControlService extends AccessibilityService {
             submit(relay,t,true,true);return;
         }
         if(overlay==null)show();if(overlay==null)return;
-        prompt.setText(t==null?(grant!=null&&grant.phoneWide()?"Palm Relay • phone access active":"Palm Relay active")+" • "+appName(target):"Review "+t.optString("action")+"\n"+t.optString("value"));
+        prompt.setText(t==null?(grant!=null&&grant.phoneWide()?(autoGrant?"Palm Relay • Auto task active":"Palm Relay • phone access active"):"Palm Relay active")+" • "+appName(target):"Review "+t.optString("action")+"\n"+t.optString("value"));
         yes.setText("Approve");yes.setVisibility(t==null?View.GONE:View.VISIBLE);no.setVisibility(t==null?View.GONE:View.VISIBLE);
     }
     private boolean routine(RelayService relay,JSONObject task){
@@ -213,6 +235,12 @@ public final class AppControlService extends AccessibilityService {
         if(!ready(relay))return;
         JSONObject invite=assistance(task);
         if(invite!=null){
+            decideInvitation(relay,task,invite,approved,false);return;
+        }
+        if(!safe())return;
+        submit(relay,task,approved,false);
+    }
+    private void decideInvitation(RelayService relay,JSONObject task,JSONObject invite,boolean approved,boolean automatic){
             long revision=consentRevision;
             busy=true;relay.decide(task,approved,ok->{
                 busy=false;if(!ok||!approved)return;
@@ -232,12 +260,9 @@ public final class AppControlService extends AccessibilityService {
                         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);launched=true;
                     }
                 }catch(Exception e){disarm();}
+                if(launched)autoGrant=automatic;
                 relay.result(task.optString("id"),launched);
             });
-            return;
-        }
-        if(!safe())return;
-        submit(relay,task,approved,false);
     }
     private void launchDuringGrant(RelayService relay,JSONObject task){
         if(busy)return;busy=true;
@@ -265,7 +290,12 @@ public final class AppControlService extends AccessibilityService {
         busy=true;relay.decide(task,approved,ok->{
             if(!ok||!approved){busy=false;return;}
             if(automatic&&(!grantMatches(relay,task)||!safe())){relay.failure(task.optString("id"),"protected_or_unavailable_window");busy=false;return;}
-            hide();ui.postDelayed(()->execute(relay,task,automatic),500);
+            boolean hadOverlay=overlay!=null;
+            hide();long revision=consentRevision;
+            ui.postDelayed(()->{
+                if(revision!=consentRevision){relay.failure(task.optString("id"),"window_changed");busy=false;return;}
+                execute(relay,task,automatic);
+            },automatic?(hadOverlay?150:0):500);
         });
     }
     private void execute(RelayService relay,JSONObject task,boolean automatic){

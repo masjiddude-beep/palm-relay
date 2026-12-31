@@ -30,12 +30,16 @@ jobs:
           cmdline-tools-version: '12266719'
           packages: 'platform-tools'
       - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
       - name: Run relay and policy tests
         run: |
           (cd phone-native/backend && python3 -m unittest -v)
+          node --test phone-native/supabase/test_edge.mjs phone-native/supabase/test_plugin.mjs
           mkdir -p /tmp/palm-tests
-          javac -d /tmp/palm-tests phone-native/android/app/src/main/java/com/palmrelay/mobile/{SessionGrant,TapPolicy,GesturePathPolicy,ReleaseUpdatePolicy}.java phone-native/android/tests/{SessionGrantTest,GesturePathPolicyTest,ReleaseUpdatePolicyTest}.java
-          for test in SessionGrantTest GesturePathPolicyTest ReleaseUpdatePolicyTest; do java -cp /tmp/palm-tests com.palmrelay.mobile.$test; done
+          javac -d /tmp/palm-tests phone-native/android/app/src/main/java/com/palmrelay/mobile/{SessionGrant,TapPolicy,GesturePathPolicy,ReleaseUpdatePolicy,AutoModeLease}.java phone-native/android/tests/{SessionGrantTest,GesturePathPolicyTest,ReleaseUpdatePolicyTest,AutoModeLeaseTest}.java
+          for test in SessionGrantTest GesturePathPolicyTest ReleaseUpdatePolicyTest AutoModeLeaseTest; do java -cp /tmp/palm-tests com.palmrelay.mobile.$test; done
       - name: Compile unsigned release and lint
         run: gradle --no-daemon -p phone-native/android assembleRelease lintRelease
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

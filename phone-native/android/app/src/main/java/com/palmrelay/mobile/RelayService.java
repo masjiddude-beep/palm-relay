@@ -77,7 +77,10 @@ public class RelayService extends Service {
                 lastPoll=SystemClock.elapsedRealtime();
                 JSONObject incoming=call("/phone/poll",credentials()).optJSONObject("task");
                 if(!running||pauseRequested||!unlocked()||epoch!=generation.get()){closeSession();return;}
+                JSONObject prior=task;
                 task=incoming;connected=true;
+                if(incoming!=null&&(prior==null||!incoming.optString("id").equals(prior.optString("id"))))
+                    ui.post(()->{if(AppControlService.instance!=null&&epoch==generation.get())AppControlService.instance.newTask();});
                 update(task==null?"Available — waiting for AI requests":"Request waiting — tap to review");
             }catch(Exception e){
                 boolean hadSession=session!=null||connected;
@@ -85,7 +88,7 @@ public class RelayService extends Service {
                 if(!hadSession){lastMessage="Could not connect. Confirm your pairing code in ChatGPT, then try again.";ui.post(this::halt);}
                 else{lastMessage="Connection interrupted; reconnecting.";update("Reconnecting — access stopped");}
             }
-        },0,1,TimeUnit.SECONDS);
+        },0,300,TimeUnit.MILLISECONDS);
         return START_NOT_STICKY;
     }
     JSONObject credentials() throws JSONException { return new JSONObject().put("session",session); }
