@@ -39,3 +39,13 @@ test('v2 screenshot identifies actual app and failure has a whitelisted code',as
  assert.equal(JSON.parse(calls.at(-1).opts.body).p_state,'capture_android_error');
  assert.equal((await handler(make('failure',{session:id,id,reason:'arbitrary'}))).status,400);
 });
+
+test('background download result validates the bounded receipt and forwards exact task id',async()=>{
+ const id="12345678-1234-1234-1234-123456789abc";
+ const result={filename:"12345678-test.apk",bytes:320,sha256:"a".repeat(64),verified:true};
+ assert.equal((await handler(make('background_result',{session:id,id,result}))).status,200);
+ const b=JSON.parse(calls.at(-1).opts.body);
+ assert.equal(b.p_id,id);assert.equal(b.p_op,"background_result");assert.deepEqual(JSON.parse(b.p_state),result);
+ assert.equal((await handler(make('background_result',{session:id,id,result:{...result,bytes:200000000}}))).status,400);
+ assert.equal((await handler(make('background_result',{session:id,id,result:{...result,filename:"../private"}}))).status,400);
+});

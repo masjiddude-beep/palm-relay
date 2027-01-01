@@ -34,3 +34,22 @@ After the final action completes, call `finish_assistance({"id":"<original assis
 Call it on success, abandonment or failure. If the relay reports pending work,
 settle or cancel it before finishing. This revokes the active grant and leaves the
 phone paired for a new request; it is not a phone-wide permanent disconnect.
+
+### Background jobs (MCP 1.4, Android 2.2.0)
+
+The same MCP URL and existing control-scoped key work. Start a new AI chat if
+tool discovery is cached. Do not send an installation/foreground task to the
+background browser. Use `request_background_download` with the user-approved
+purpose, public HTTPS URL, filename, and optional SHA-256. Wait for approval and
+poll task_status; launched means the file has been saved, not installed.
+The receipt provides the actual filename, length and digest.
+
+Use `request_background_browser` for the experimental private static browser.
+After the user's explicit approval, use `background_navigate`,
+`background_scroll`, and `background_observe` / `read_screen` sequentially.
+Wait for each action to complete; the first viewport may take a few seconds.
+Only approved host GET requests are supported; no credentials, forms, scripts,
+or foreground app controls. Call `finish_assistance` with the invitation ID
+when done. If a page fails or the device does not support the isolated display,
+report this rather than silently using foreground control. No changes to the AI
+connector configuration are necessary.

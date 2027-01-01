@@ -14,7 +14,7 @@ import org.json.*;
 import java.util.*;
 
 // Operates in a locally accepted app or phone-wide task grant; other actions need
-// visible local approval. No background recording, global actions or password input.
+// visible local approval. Background work is isolated and never records the main screen.
 public final class AppControlService extends AccessibilityService {
     static volatile AppControlService instance;
     private String target;
@@ -30,6 +30,10 @@ public final class AppControlService extends AccessibilityService {
     private long consentRevision;
     private final AutoModeLease autoMode=new AutoModeLease();
     private boolean autoGrant;
+    private BackgroundBrowser backgroundBrowser;
+    private BackgroundDownload backgroundDownload;
+    private boolean backgroundActive(){return backgroundBrowser!=null||backgroundDownload!=null;}
+    private static boolean backgroundAction(String a){return Arrays.asList("background_navigate","background_scroll","background_screen").contains(a);}
     private static final long PHONE_TASK_MS=600000L;
     final Runnable tick=new Runnable(){public void run(){refresh();ui.postDelayed(this,500);}};
     void newTask(){refresh();}
@@ -60,7 +64,7 @@ public final class AppControlService extends AccessibilityService {
     }
     private String owner(JSONObject task){return task.isNull("plugin_id")?"owner":task.optString("plugin_id");}
     private boolean grantMatches(RelayService relay,JSONObject task){
-        if(grant==null||!ready(relay))return false;
+        if(backgroundActive()||grant==null||!ready(relay))return false;
         try{
             String pkg=new JSONObject(task.getString("value")).getString("package");
             if("current".equals(pkg)&&"screen".equals(task.optString("action"))){if(!grant.phoneWide())return false;pkg=target;}
@@ -73,22 +77,37 @@ public final class AppControlService extends AccessibilityService {
         try{if(t==null||!isInvitation(t.optString("action")))return null;
             JSONObject spec=new JSONObject(t.getString("value"));String purpose=spec.getString("purpose");
             if(purpose.trim().isEmpty()||purpose.length()>160)return null;
-            if("assist_phone".equals(t.optString("action")))return spec;
+            String action=t.optString("action");
+            if("background_download".equals(action)){
+                BackgroundPolicy.uri(spec.getString("url"));
+                if(spec.length()!=4||!BackgroundPolicy.filename(spec.getString("filename"))||!BackgroundPolicy.checksum(spec.getString("sha256")))return null;
+                return spec;
+            }
+            if("assist_background".equals(action)){
+                BackgroundPolicy.uri(spec.getString("url"));
+                return spec.length()==2?spec:null;
+            }
+            if("assist_phone".equals(action))return spec;
             String pkg=spec.getString("package");
             if(!allowedPackage(pkg)||getPackageManager().getLaunchIntentForPackage(pkg)==null)return null;
             return spec;
         }catch(Exception e){return null;}
     }
-    static boolean isInvitation(String a){return "assist_session".equals(a)||"assist_phone".equals(a);}
-    String armedPackage(){return grant!=null&&grant.phoneWide()&&SystemClock.elapsedRealtime()<expires?"Phone":target!=null&&SystemClock.elapsedRealtime()<expires?target:null;}
-    private boolean phoneGrant(RelayService r,JSONObject t){return grant!=null&&grant.phoneWide()&&ready(r)&&grant.activeFor(owner(t),r.generation.get(),SystemClock.elapsedRealtime());}
+    static boolean isInvitation(String a){return "assist_session".equals(a)||"assist_phone".equals(a)||"assist_background".equals(a)||"background_download".equals(a);}
+    String armedPackage(){if(backgroundActive())return "Background";return grant!=null&&grant.phoneWide()&&SystemClock.elapsedRealtime()<expires?"Phone":target!=null&&SystemClock.elapsedRealtime()<expires?target:null;}
+    private boolean phoneGrant(RelayService r,JSONObject t){return !backgroundActive()&&grant!=null&&grant.phoneWide()&&ready(r)&&grant.activeFor(owner(t),r.generation.get(),SystemClock.elapsedRealtime());}
     private void refreshForeground(){
-        if(grant==null||!grant.phoneWide())return;
+        if(backgroundActive()||grant==null||!grant.phoneWide())return;
         AccessibilityNodeInfo root=getRootInActiveWindow();String pkg=null;
         if(root!=null)try{CharSequence name=root.getPackageName();if(name!=null&&allowedPackage(name.toString()))pkg=name.toString();}finally{root.recycle();}
         target=pkg;
     }
-    void disarm(){consentRevision++;autoMode.clear();autoGrant=false;target=null;grant=null;expires=0;proposed=null;RelayService r=RelayService.current;if(r!=null)r.fastUntil=0;hide();}
+    void disarm(){
+        consentRevision++;autoMode.clear();autoGrant=false;target=null;grant=null;expires=0;proposed=null;
+        if(backgroundDownload!=null){backgroundDownload.cancel();backgroundDownload=null;busy=false;}
+        if(backgroundBrowser!=null){backgroundBrowser.close();backgroundBrowser=null;}
+        RelayService r=RelayService.current;if(r!=null){r.fastUntil=0;r.backgroundUntil=0;}hide();
+    }
     private boolean safe(){
         RelayService relay=RelayService.current;
         if(target==null||!ready(relay)||armedGeneration!=relay.generation.get()||SystemClock.elapsedRealtime()>=expires)return false;
@@ -121,15 +140,34 @@ public final class AppControlService extends AccessibilityService {
         if((target!=null||grant!=null)&&(armedGeneration!=relay.generation.get()||SystemClock.elapsedRealtime()>=expires)){disarm();}
         if(busy)return;
         JSONObject t=relay.task;
+        if(backgroundActive()){
+            hide();proposed=null;
+            if(t!=null){
+                if(backgroundBrowser!=null&&backgroundAction(t.optString("action"))&&grant!=null&&grant.activeFor(owner(t),relay.generation.get(),SystemClock.elapsedRealtime())){
+                    executeBackground(relay,t);
+                }else{busy=true;relay.decide(t,false,ok->busy=false);}
+            }
+            return;
+        }
+        if(t!=null&&backgroundAction(t.optString("action"))){busy=true;relay.decide(t,false,ok->busy=false);return;}
         JSONObject invitation=assistance(t);
         if(t!=null&&isInvitation(t.optString("action"))&&invitation==null){busy=true;relay.decide(t,false,ok->busy=false);return;}
         if(invitation!=null){
-            if(grant==null&&target==null&&autoMode.consume(SystemClock.elapsedRealtime(),relay.generation.get(),relay.unlocked(),true)){
+            if(!"assist_background".equals(t.optString("action"))&&!"background_download".equals(t.optString("action"))&&grant==null&&target==null&&autoMode.consume(SystemClock.elapsedRealtime(),relay.generation.get(),relay.unlocked(),true)){
                 proposed=t;decideInvitation(relay,t,invitation,true,true);return;
             }
             proposed=t;if(overlay==null)show();if(overlay==null)return;
             String pkg=invitation.optString("package"),who=t.optString("requested_by","Your AI");
             boolean entire="assist_phone".equals(t.optString("action"));
+            if("assist_background".equals(t.optString("action"))||"background_download".equals(t.optString("action"))){
+                boolean dl="background_download".equals(t.optString("action"));
+                String host=BackgroundPolicy.uri(invitation.optString("url")).getHost();
+                prompt.setText(who+" requests Background Mode\nTask: "+invitation.optString("purpose")+
+                    "\nApproved host: "+host+(dl?"\nDownload: "+invitation.optString("filename")+"\n"+(invitation.optString("sha256").isEmpty()?"No expected checksum; actual SHA-256 is calculated.":"Verify expected SHA-256.")+
+                    ("github.com".equalsIgnoreCase(host)?"\nGitHub release CDN redirects allowed.":""):"\nPrivate read-only browser; no sign-in, no main-screen access.")+
+                    "\nYou can keep using your phone. Stop from the Palm Relay notification or lock the phone.");
+                yes.setText("Allow");yes.setVisibility(View.VISIBLE);no.setVisibility(View.VISIBLE);return;
+            }
             prompt.setText(who+" requests access to "+(entire?"your phone":appName(pkg))+"\nTask: "+invitation.optString("purpose")+"\nAllow "+(entire?"switching between permitted apps, viewing and routine interaction":"app viewing and routine interaction")+" for "+(entire?"up to 10 minutes":"5 minutes")+"? Routine control is included. Sensitive requests and Android confirmations still apply. Stop anytime.");
             yes.setText("Allow");yes.setVisibility(View.VISIBLE);no.setVisibility(View.VISIBLE);return;
         }
@@ -249,7 +287,30 @@ public final class AppControlService extends AccessibilityService {
                 boolean launched=false;
                 try{
                     if(!ready(relay))throw new SecurityException();
-                    if("assist_phone".equals(task.optString("action"))){
+                    if("background_download".equals(task.optString("action"))){
+                        disarm();armedGeneration=relay.generation.get();expires=SystemClock.elapsedRealtime()+BackgroundPolicy.DOWNLOAD_MS+5000;
+                        grant=new SessionGrant(owner(task),"background",armedGeneration,expires);
+                        relay.fastUntil=expires;relay.backgroundUntil=expires;hide();
+                        long epoch=armedGeneration,limit=expires;
+                        BackgroundDownload job=new BackgroundDownload(this,task.optString("id"),invite,
+                            ()->relay.running&&relay.connected&&relay.unlocked()&&relay.generation.get()==epoch&&SystemClock.elapsedRealtime()<limit);
+                        backgroundDownload=job;busy=true;
+                        job.start(result->{
+                            if(backgroundDownload!=job)return;
+                            if(result!=null){relay.backgroundResult(task.optString("id"),result);relay.backgroundNotice("Download finished: "+invite.optString("filename"));}
+                            else relay.failure(task.optString("id"),"action_rejected");
+                            disarm();busy=false;
+                        });
+                        return;
+                    }else if("assist_background".equals(task.optString("action"))){
+                        disarm();armedGeneration=relay.generation.get();expires=SystemClock.elapsedRealtime()+BackgroundPolicy.BROWSER_MS;
+                        grant=new SessionGrant(owner(task),"background",armedGeneration,expires);
+                        relay.fastUntil=expires;relay.backgroundUntil=expires;hide();
+                        long epoch=armedGeneration,limit=expires;
+                        backgroundBrowser=new BackgroundBrowser(this,invite.getString("url"),
+                            ()->relay.running&&relay.connected&&relay.unlocked()&&relay.generation.get()==epoch&&SystemClock.elapsedRealtime()<limit);
+                        launched=true;
+                    }else if("assist_phone".equals(task.optString("action"))){
                         disarm();armedGeneration=relay.generation.get();expires=SystemClock.elapsedRealtime()+PHONE_TASK_MS;
                         grant=new SessionGrant(owner(task),"*",armedGeneration,expires);relay.fastUntil=expires;refreshForeground();launched=true;
                     }else{
@@ -263,6 +324,26 @@ public final class AppControlService extends AccessibilityService {
                 if(launched)autoGrant=automatic;
                 relay.result(task.optString("id"),launched);
             });
+    }
+    private void executeBackground(RelayService relay,JSONObject task){
+        if(busy)return;busy=true;long rev=consentRevision;
+        relay.decide(task,true,ok->{
+            try{
+                if(!ok)return;
+                if(rev!=consentRevision||backgroundBrowser==null||grant==null||
+                    !ready(relay)||!grant.activeFor(owner(task),relay.generation.get(),SystemClock.elapsedRealtime()))throw new SecurityException();
+                JSONObject v=new JSONObject(task.getString("value"));String action=task.optString("action");
+                if("background_screen".equals(action)){
+                    relay.screenResult(task.optString("id"),backgroundBrowser.screenshot(),BackgroundPolicy.SCREEN_PACKAGE);
+                }else{
+                    if("background_navigate".equals(action))backgroundBrowser.navigate(v.getString("url"));
+                    else if("background_scroll".equals(action))backgroundBrowser.scroll(v.getInt("pixels"));
+                    else throw new SecurityException();
+                    relay.result(task.optString("id"),true);
+                }
+            }catch(Exception e){if(ok)relay.failure(task.optString("id"),"action_rejected");}
+            finally{busy=false;}
+        });
     }
     private void launchDuringGrant(RelayService relay,JSONObject task){
         if(busy)return;busy=true;

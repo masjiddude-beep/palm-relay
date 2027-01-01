@@ -200,3 +200,29 @@ See `supabase/test_pairing_migration.sql` for isolated rollback regression tests
   or cancellation. No controller may access the phone without a local grant.
 
 Actual end-to-end speed depends on network, AI client, and Android UI latency.
+
+## Background Mode (2.2.0)
+
+Keep using the phone while the AI performs a purpose-scoped, locally approved job.
+The phone must remain unlocked and Palm Relay available. Background approval is
+separate from foreground Approve and Auto. Stop from the notification or Palm
+Relay ends the session. No PC, USB, root or new connector key is required.
+
+- **Download:** an HTTPS GET to the approved public host (GitHub release CDN
+  redirects also supported); saves a new file in Downloads/Palm Relay, with
+  an optional expected SHA-256, hard limits of 100 MiB and 105 seconds, and
+  a completion receipt. It never installs or executes the file.
+- **Private browser (experimental):** an isolated WebView on a private Android
+  virtual display. Browse static pages on the approved host, scroll, and observe
+  only the private workspace. No JavaScript, account cookies, forms, native app
+  launch, main-screen capture or global gestures. Grant expires within ten minutes
+  and ends on finish, lock, transport interruption or Stop. Physical Galaxy S10e
+  validation is required before relying on the experimental display.
+- Existing app-specific connectors remain independent; arbitrary native apps
+  cannot be operated concurrently in the background through normal Android UI
+  permissions. Use foreground assistance for installed app UI.
+
+Server upgrade: apply `supabase/background_mode.sql` after the existing pairing
+migration; deploy `supabase/index.ts` to palm-relay and `supabase/plugin.ts` to
+palm-mcp using the existing custom bearer authentication. Test database changes
+in a disposable database with `supabase/test_background_mode.sql`.

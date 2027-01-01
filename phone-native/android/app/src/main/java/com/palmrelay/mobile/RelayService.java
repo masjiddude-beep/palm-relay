@@ -15,6 +15,7 @@ public class RelayService extends Service {
     static volatile String lastMessage="";
     volatile boolean connected;
     volatile long fastUntil;
+    volatile long backgroundUntil;
     private long lastPoll;
     volatile boolean pauseRequested;
     final AtomicLong generation=new AtomicLong();
@@ -34,6 +35,7 @@ public class RelayService extends Service {
         registerReceiver(off,new IntentFilter(Intent.ACTION_SCREEN_OFF));
         NotificationManager nm=getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("relay","Palm Relay session",NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(new NotificationChannel("relay-results","Palm Relay completed jobs",NotificationManager.IMPORTANCE_DEFAULT));
     }
     Notification notice(String s) {
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
@@ -81,7 +83,7 @@ public class RelayService extends Service {
                 task=incoming;connected=true;
                 if(incoming!=null&&(prior==null||!incoming.optString("id").equals(prior.optString("id"))))
                     ui.post(()->{if(AppControlService.instance!=null&&epoch==generation.get())AppControlService.instance.newTask();});
-                update(task==null?"Available — waiting for AI requests":"Request waiting — tap to review");
+                update(backgroundUntil>SystemClock.elapsedRealtime()?"Background Mode • AI working":task==null?"Available — waiting for AI requests":"Request waiting — tap to review");
             }catch(Exception e){
                 boolean hadSession=session!=null||connected;
                 invalidateControl();closeSession();
@@ -144,6 +146,19 @@ public class RelayService extends Service {
         long epoch=generation.get();
         worker.execute(()->{try{if(epoch!=generation.get()||!unlocked())return;call("/phone/screen_result",credentials().put("id",id).put("image",jpeg).put("package",pkg));}
             catch(Exception ignored){if(epoch==generation.get()&&unlocked())try{call("/phone/failure",credentials().put("id",id).put("reason","upload_failed"));}catch(Exception unused){}}});
+    }
+    void backgroundNotice(String message){
+        PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification n=new Notification.Builder(this,"relay-results").setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Palm Relay").setContentText(message).setContentIntent(open).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).build();
+        getSystemService(NotificationManager.class).notify(18,n);
+    }
+    void backgroundResult(String id,JSONObject result){
+        if(!running||!connected||!unlocked())return;
+        long epoch=generation.get();
+        worker.execute(()->{try{if(epoch!=generation.get()||!unlocked())return;
+            call("/phone/background_result",credentials().put("id",id).put("result",result));
+        }catch(Exception ignored){if(epoch==generation.get()&&unlocked())try{call("/phone/failure",credentials().put("id",id).put("reason","upload_failed"));}catch(Exception unused){}}});
     }
     void halt() {
         getSharedPreferences("availability",MODE_PRIVATE).edit().putBoolean("enabled",false).apply();

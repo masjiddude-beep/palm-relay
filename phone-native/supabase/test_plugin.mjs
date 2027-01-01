@@ -92,3 +92,27 @@ test('pending action returns its existing ID and never starts observation',async
  try{const r=await parsed(await invoke('swipe_and_observe',{package:'com.example.app',x:.5,y:.8,x2:.5,y2:.2}));assert.equal(r.structuredContent.action.id,uuid);assert.equal(r.structuredContent.action.state,'pending');assert.equal(trace.filter(b=>b.p_op==='request').length,1);}
  finally{globalThis.fetch=prev;}
 });
+
+test('Background Mode tools require control scope and validate exact arguments',async()=>{
+ auth={scope:'basic'};let r=await parsed(await handler(req('tools/list')));
+ assert.ok(!r.tools.some(t=>t.name.includes('background')));
+ auth={scope:'control'};result={id:uuid,state:'pending'};
+ r=await parsed(await handler(req('tools/list')));assert.ok(r.tools.some(t=>t.name==='request_background_download'));assert.ok(r.tools.some(t=>t.name==='background_observe'));
+ let a={purpose:'Download the requested APK',url:'https://example.org/a.apk',filename:'a.apk',sha256:''};
+ assert.equal((await parsed(await invoke('request_background_download',a))).structuredContent.state,'pending');
+ assert.equal(calls.at(-1).p_action,'background_download');
+ assert.equal(JSON.parse(calls.at(-1).p_value).sha256,'');
+ assert.equal((await (await invoke('request_background_download',{...a,filename:'../a.apk'})).json()).error.code,-32602);
+ assert.equal((await (await invoke('background_scroll',{pixels:2.5})).json()).error.code,-32602);
+ assert.equal((await (await invoke('request_background_browser',{purpose:'Read public page',url:'http://example.org'})).json()).error.code,-32602);
+ await invoke('request_background_browser',{purpose:'Read public page',url:'https://example.org'});
+ assert.equal(calls.at(-1).p_action,'assist_background');
+});
+test('Background observation requests only the private screen, not current phone screen',async()=>{
+ auth={scope:'control'};let trace=[];const prev=globalThis.fetch;
+ globalThis.fetch=async(u,o)=>{const b=JSON.parse(o.body);trace.push(b);return Response.json(b.p_op==='auth'?auth:b.p_op==='request'?{id:uuid,state:'launched'}:{image:'/9j/2Q==',package:'com.palmrelay.mobile.background'});};
+ try{const r=await parsed(await invoke('background_observe'));assert.equal(r.content[0].type,'image');
+ assert.deepEqual(trace.map(b=>b.p_op),['auth','request','screen']);
+ assert.equal(trace[1].p_action,'background_screen');assert.equal(trace[1].p_value,'{}');
+ }finally{globalThis.fetch=prev;}
+});

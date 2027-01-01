@@ -95,7 +95,7 @@ public class MainActivity extends Activity {
         controlDetail=label(controlCard,"",15,MUTED,false);gap(controlCard,12);
         selectApp=button(controlCard,"Enable screen access",false);selectApp.setOnClickListener(v->enableControl());
         disableControl=button(controlCard,"Stop app control",false);((LinearLayout.LayoutParams)disableControl.getLayoutParams()).topMargin=dp(10);
-        disableControl.setOnClickListener(v->{if(AppControlService.instance!=null)AppControlService.instance.disarm();});show(controlCard,false);
+        disableControl.setOnClickListener(v->{AppControlService ac=AppControlService.instance;if(ac!=null){if("Background".equals(ac.armedPackage())&&RelayService.current!=null)RelayService.current.halt();else ac.disarm();}});show(controlCard,false);
         updateCard=card(root);((LinearLayout.LayoutParams)updateCard.getLayoutParams()).topMargin=dp(10);
         updateLabel=label(updateCard,"Update available",18,INK,true);gap(updateCard,10);
         Button selfUpdate=button(updateCard,"Update Palm Relay",true);selfUpdate.setOnClickListener(v->openSelfUpdate());
@@ -171,6 +171,8 @@ public class MainActivity extends Activity {
             case "open_app":return "Open app";
             case "share_text":return "Share text";
             case "update_app":return "Update app";
+            case "assist_background":return "Background browser request";
+            case "background_download":return "Background download request";
             case "assist_phone":
             case "assist_session":return "AI requests access";
             case "screen":return "Share screenshot";
@@ -190,8 +192,8 @@ public class MainActivity extends Activity {
         if(ready){
             setText(heading,"Ready for your AI");AppControlService ac=AppControlService.instance;
             boolean auto=ac!=null&&ac.autoModeActive();
-            setText(detail,auto?"Auto Mode is on. Return to your AI chat.":"Return to your AI chat. Tap Allow when it requests access.");
-            setText(mode,auto?"Mode: Auto (tap to stop)":"Mode: Approve (tap for Auto)");
+            setText(detail,s.backgroundUntil>SystemClock.elapsedRealtime()?"Background Mode is working. Keep using your phone.":auto?"Auto Mode is on. Return to your AI chat.":"Return to your AI chat. Tap Allow when it requests access.");
+            setText(mode,s.backgroundUntil>SystemClock.elapsedRealtime()?"Background Mode (tap Stop below)":auto?"Mode: Auto (tap to stop)":"Mode: Approve (tap for Auto)");
             setText(primary,"Go offline");
         }else if(active||starting){
             setText(heading,"Connecting…");setText(detail,"Checking your private connection.");setText(primary,active?"Cancel connection":"Connecting…");
@@ -204,6 +206,7 @@ public class MainActivity extends Activity {
         }
         primary.setEnabled(!starting);
         show(mode,ready&&AppControlService.instance!=null);
+        mode.setEnabled(!ready||s.backgroundUntil<=SystemClock.elapsedRealtime());
         show(copyAgain,hasCode&&!active&&!starting&&!connectedBefore);
         JSONObject pending=ready?s.task:null;
         boolean invitation=pending!=null&&AppControlService.isInvitation(pending.optString("action"));
@@ -220,7 +223,8 @@ public class MainActivity extends Activity {
             AppControlService ac=AppControlService.instance;
             boolean allowed=ac!=null;String selected=allowed?ac.armedPackage():null;
             show(controlCard,!allowed||selected!=null);
-            setText(controlDetail,selected!=null?"AI access is active. Stop at any time.":"Enable once to receive AI access popups.");
+            setText(controlDetail,"Background".equals(selected)?"AI is working in its separate workspace. Your main screen is free.":selected!=null?"AI access is active. Stop at any time.":"Enable once to receive AI access popups.");
+            setText(disableControl,"Background".equals(selected)?"Stop background task":"Stop app control");
             show(selectApp,!allowed);show(disableControl,selected!=null);
         }
     }
