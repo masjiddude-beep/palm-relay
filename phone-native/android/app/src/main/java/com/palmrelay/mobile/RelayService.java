@@ -16,6 +16,7 @@ public class RelayService extends Service {
     volatile boolean connected;
     volatile long fastUntil;
     volatile long backgroundUntil;
+    private volatile String foregroundNotice="";
     private long lastPoll;
     volatile boolean pauseRequested;
     final AtomicLong generation=new AtomicLong();
@@ -43,9 +44,21 @@ public class RelayService extends Service {
         return new Notification.Builder(this,"relay").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Palm Relay").setContentText(s).setContentIntent(open).addAction(android.R.drawable.ic_menu_close_clear_cancel,"Stop",stop).setOngoing(true).setVisibility(Notification.VISIBILITY_PRIVATE).build();
     }
     void update(String s) { if(s.equals(state))return; state=s; if(running) getSystemService(NotificationManager.class).notify(17,notice(s)); }
+    // Called on the UI thread when an approval, grant or Auto Mode changes.
+    // The foreground-service notification is the non-blocking status and Stop control.
+    void controlNotice(String message){
+        if(message.equals(foregroundNotice))return;
+        foregroundNotice=message;refreshAvailableNotice();
+    }
+    private void refreshAvailableNotice(){
+        if(!running||!connected||pauseRequested)return;
+        String local=foregroundNotice;
+        update(backgroundUntil>SystemClock.elapsedRealtime()?"Background Mode • AI working":
+            !local.isEmpty()?local:task==null?"Available — waiting for AI requests":"Request waiting — tap to review");
+    }
     boolean unlocked(){return getSystemService(PowerManager.class).isInteractive()&&!getSystemService(KeyguardManager.class).isDeviceLocked();}
     private void invalidateControl(){
-        generation.incrementAndGet();connected=false;task=null;
+        generation.incrementAndGet();connected=false;task=null;foregroundNotice="";
         if(Looper.myLooper()==Looper.getMainLooper()){if(AppControlService.instance!=null)AppControlService.instance.disarm();}
         else ui.post(()->{if(AppControlService.instance!=null)AppControlService.instance.disarm();});
     }
@@ -83,7 +96,7 @@ public class RelayService extends Service {
                 task=incoming;connected=true;
                 if(incoming!=null&&(prior==null||!incoming.optString("id").equals(prior.optString("id"))))
                     ui.post(()->{if(AppControlService.instance!=null&&epoch==generation.get())AppControlService.instance.newTask();});
-                update(backgroundUntil>SystemClock.elapsedRealtime()?"Background Mode • AI working":task==null?"Available — waiting for AI requests":"Request waiting — tap to review");
+                refreshAvailableNotice();
             }catch(Exception e){
                 boolean hadSession=session!=null||connected;
                 invalidateControl();closeSession();

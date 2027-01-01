@@ -106,7 +106,7 @@ public final class AppControlService extends AccessibilityService {
         consentRevision++;autoMode.clear();autoGrant=false;target=null;grant=null;expires=0;proposed=null;
         if(backgroundDownload!=null){backgroundDownload.cancel();backgroundDownload=null;busy=false;}
         if(backgroundBrowser!=null){backgroundBrowser.close();backgroundBrowser=null;}
-        RelayService r=RelayService.current;if(r!=null){r.fastUntil=0;r.backgroundUntil=0;}hide();
+        RelayService r=RelayService.current;if(r!=null){r.fastUntil=0;r.backgroundUntil=0;r.controlNotice("");}hide();
     }
     private boolean safe(){
         RelayService relay=RelayService.current;
@@ -156,6 +156,7 @@ public final class AppControlService extends AccessibilityService {
             if(!"assist_background".equals(t.optString("action"))&&!"background_download".equals(t.optString("action"))&&grant==null&&target==null&&autoMode.consume(SystemClock.elapsedRealtime(),relay.generation.get(),relay.unlocked(),true)){
                 proposed=t;decideInvitation(relay,t,invitation,true,true);return;
             }
+            relay.controlNotice("Approval required • review popup");
             proposed=t;if(overlay==null)show();if(overlay==null)return;
             String pkg=invitation.optString("package"),who=t.optString("requested_by","Your AI");
             boolean entire="assist_phone".equals(t.optString("action"));
@@ -176,19 +177,17 @@ public final class AppControlService extends AccessibilityService {
             launchDuringGrant(relay,t);return;
         }
         if(target==null||!safe()){
-            if(grant==null&&autoModeActive()){
-                proposed=null;if(overlay==null)show();
-                if(overlay!=null){prompt.setText("Palm Relay • Auto Mode ready for next task");yes.setVisibility(View.GONE);no.setVisibility(View.GONE);}
-                return;
-            }
+            // Passive status belongs in the persistent notification, never on top of another app.
+            proposed=null;hide();
+            if(grant==null&&autoModeActive())relay.controlNotice("Auto Mode armed • Stop anytime");
+            else if(grant!=null||target!=null)relay.controlNotice("AI access paused on this screen");
+            else relay.controlNotice("");
             if(t!=null&&phoneGrant(relay,t)&&isControl(t.optString("action"))){
-                failDuringGrant(relay,t,"protected_or_unavailable_window");return;
+                failDuringGrant(relay,t,"protected_or_unavailable_window");
             }
-            if(grant!=null&&grant.phoneWide()){
-                proposed=null;if(overlay==null)show();if(overlay!=null){prompt.setText("Palm Relay • phone access paused on this screen");yes.setVisibility(View.GONE);no.setVisibility(View.GONE);}
-            }else hide();
             return;
         }
+        relay.controlNotice((autoGrant?"Auto task active":grant!=null&&grant.phoneWide()?"Phone access active":"App access active")+" • "+appName(target));
         if(t!=null&&isControl(t.optString("action"))){
             try{JSONObject spec=new JSONObject(t.optString("value"));String requested=spec.optString("package");
                 if(!target.equals(requested)&&!("screen".equals(t.optString("action"))&&"current".equals(requested)&&phoneGrant(relay,t))){
@@ -201,9 +200,12 @@ public final class AppControlService extends AccessibilityService {
             // The user's still-active app-specific invitation approved this routine step.
             submit(relay,t,true,true);return;
         }
+        // Leave every pixel of the user's screen available when no approval is needed.
+        if(t==null){hide();return;}
+        relay.controlNotice("Approval required • review popup");
         if(overlay==null)show();if(overlay==null)return;
-        prompt.setText(t==null?(grant!=null&&grant.phoneWide()?(autoGrant?"Palm Relay • Auto task active":"Palm Relay • phone access active"):"Palm Relay active")+" • "+appName(target):"Review "+t.optString("action")+"\n"+t.optString("value"));
-        yes.setText("Approve");yes.setVisibility(t==null?View.GONE:View.VISIBLE);no.setVisibility(t==null?View.GONE:View.VISIBLE);
+        prompt.setText("Review "+t.optString("action")+"\n"+t.optString("value"));
+        yes.setText("Approve");yes.setVisibility(View.VISIBLE);no.setVisibility(View.VISIBLE);
     }
     private boolean routine(RelayService relay,JSONObject task){
         if(!safe()||!grantMatches(relay,task))return false;
@@ -255,18 +257,19 @@ public final class AppControlService extends AccessibilityService {
         return childHit==2||label==TapPolicy.ROUTINE?2:0;
     }
     private void show(){
+        if(proposed==null)return; // Never create a passive, touch-blocking overlay.
         try{
             overlay=new LinearLayout(this);overlay.setOrientation(LinearLayout.VERTICAL);overlay.setPadding(18,12,18,12);overlay.setBackgroundColor(0xee18343d);
             prompt=new TextView(this);prompt.setTextColor(Color.WHITE);overlay.addView(prompt);
             LinearLayout row=new LinearLayout(this);overlay.addView(row);
             yes=new Button(this);yes.setText("Allow");yes.setFilterTouchesWhenObscured(true);row.addView(yes);yes.setOnClickListener(v->decide(true));
             no=new Button(this);no.setText("Decline");no.setFilterTouchesWhenObscured(true);row.addView(no);no.setOnClickListener(v->decide(false));
-            Button stop=new Button(this);stop.setText("Stop");row.addView(stop);stop.setOnClickListener(v->disarm());
+            Button stop=new Button(this);stop.setText("Stop");row.addView(stop);stop.setOnClickListener(v->{RelayService relay=RelayService.current;if(relay!=null)relay.halt();else disarm();});
             WindowManager.LayoutParams p=new WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT);
             p.gravity=Gravity.TOP;wm.addView(overlay,p);
         }catch(Exception e){overlay=null;}
     }
-    private void hide(){if(overlay!=null){try{wm.removeViewImmediate(overlay);}catch(Exception ignored){}overlay=null;}}
+    private void hide(){if(overlay!=null){overlay.setVisibility(View.GONE);try{wm.removeViewImmediate(overlay);}catch(Exception ignored){}overlay=null;}}
     private void decide(boolean approved){
         if(busy||proposed==null)return;
         RelayService relay=RelayService.current;JSONObject task=proposed;

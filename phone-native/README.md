@@ -226,3 +226,13 @@ Server upgrade: apply `supabase/background_mode.sql` after the existing pairing
 migration; deploy `supabase/index.ts` to palm-relay and `supabase/plugin.ts` to
 palm-mcp using the existing custom bearer authentication. Test database changes
 in a disposable database with `supabase/test_background_mode.sql`.
+
+
+## Non-blocking control status (2.2.1)
+
+Only explicit approval requests use the accessibility popup. Waiting, active,
+paused and Auto Mode states use the ongoing Palm Relay notification instead,
+so no passive banner covers taps or the app header. The notification's Stop
+action disconnects and revokes access. Stop is also available in Palm Relay;
+locking the phone ends the grant. Existing pairing, MCP tools, and release
+signing are unchanged.
